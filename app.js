@@ -233,6 +233,29 @@ function seekPos(t) {
   return d ? Math.min(p, d - 0.5) : 0;
 }
 
+function syncMediaSession() {
+  if (!('mediaSession' in navigator)) return;
+  const t = tracks[current];
+  if (t) {
+    try {
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: t.name,
+        artist: `VICE FM ${(Number.isFinite(t.freq) ? t.freq : FREQ_MIN).toFixed(1)}`,
+        album: 'VICE FM · 1986',
+      });
+    } catch (e) {}
+  }
+  try { navigator.mediaSession.setActionHandler('previoustrack', prev); } catch (e) {}
+  try { navigator.mediaSession.setActionHandler('nexttrack', next); } catch (e) {}
+  try { navigator.mediaSession.setActionHandler('play', () => powerOn('écran verrouillé')); } catch (e) {}
+  try { navigator.mediaSession.setActionHandler('pause', () => powerOff('écran verrouillé')); } catch (e) {}
+  try { navigator.mediaSession.setActionHandler('seekbackward', null); } catch (e) {}
+  try { navigator.mediaSession.setActionHandler('seekforward', null); } catch (e) {}
+  try { navigator.mediaSession.setActionHandler('seekto', null); } catch (e) {}
+  try { navigator.mediaSession.setActionHandler('stop', null); } catch (e) {}
+  try { navigator.mediaSession.playbackState = powered && !audio.paused ? 'playing' : 'paused'; } catch (e) {}
+}
+
 function startSrc(t, url) {
   const sameSrc = audio.src === url;
   logEvent('load', `${fmtStation(t)} | mêmeSrc=${sameSrc} | seek prévu → ${seekPos(t).toFixed(1)}s (radioPos)`);
@@ -262,13 +285,7 @@ function startSrc(t, url) {
       }
     });
   }
-  if ('mediaSession' in navigator) {
-    navigator.mediaSession.metadata = new MediaMetadata({
-      title: t.name,
-      artist: `VICE FM ${(Number.isFinite(t.freq) ? t.freq : FREQ_MIN).toFixed(1)}`,
-      album: 'VICE FM · 1986',
-    });
-  }
+  syncMediaSession();
 }
 
 function playCurrent() {
@@ -362,9 +379,11 @@ async function tuneTo(idx, origin) {
   }
 }
 function next() {
+  decodeRetries = 0;
   tuneTo(current + 1, 'bouton ⏭');
 }
 function prev() {
+  decodeRetries = 0;
   tuneTo(current - 1, 'bouton ⏮');
 }
 
@@ -374,6 +393,7 @@ function powerOn(origin) {
     return;
   }
   ensureCtx();
+  decodeRetries = 0;
   powered = true;
   updatePowerUI();
   logEvent('power', `ON — origine=${origin || '?'}`);
@@ -392,6 +412,9 @@ function updatePowerUI() {
   const on = powered && !audio.paused;
   $('powerBtn').classList.toggle('on', on);
   $('onair').style.opacity = on ? '1' : '0.25';
+  if ('mediaSession' in navigator) {
+    try { navigator.mediaSession.playbackState = on ? 'playing' : 'paused'; } catch (e) {}
+  }
 }
 
 async function importFiles(fileList) {
@@ -517,7 +540,10 @@ function gotoPreset(i) {
   const id = presets[i];
   if (!id) return;
   const idx = tracks.findIndex((t) => t.id === id);
-  if (idx >= 0) tuneTo(idx, `preset ${i + 1}`);
+  if (idx >= 0) {
+    decodeRetries = 0;
+    tuneTo(idx, `preset ${i + 1}`);
+  }
 }
 
 document.querySelectorAll('.preset').forEach((btn) => {
@@ -587,9 +613,38 @@ audio.addEventListener('ended', () => {
   tuneTo(current + 1, 'AUTO: fin de morceau');
 });
 
+let decodeRetries = 0;
+
+function recoverDecode(t) {
+  const url = urlMap.get(t.id);
+  if (!url) return false;
+  const base = Number.isFinite(audio.currentTime) && audio.currentTime > 0 ? audio.currentTime + 3 : seekPos(t);
+  const dur = Number.isFinite(t.duration) && t.duration > 1 ? t.duration : Infinity;
+  const skipTo = Math.min(base, dur - 1);
+  audio.src = url;
+  audio.load();
+  audio.addEventListener('loadedmetadata', () => {
+    try { audio.currentTime = skipTo; } catch (e) {}
+    if (powered) audio.play().catch(() => {});
+  }, { once: true });
+  return true;
+}
+
 audio.addEventListener('error', () => {
   const err = audio.error;
-  logNotable('ERREUR-AUDIO', `code=${err ? err.code : '?'} msg=${err ? err.message : '?'} | ${fmtStation(tracks[current])} | src=${audio.src ? audio.src.slice(0, 48) : '(aucune)'}`);
+  const t = tracks[current];
+  logNotable('ERREUR-AUDIO', `code=${err ? err.code : '?'} msg=${err ? err.message : '?'} | ${fmtStation(t)} | currentTime=${Number.isFinite(audio.currentTime) ? audio.currentTime.toFixed(1) : '?'} | src=${audio.src ? audio.src.slice(0, 48) : '(aucune)'}`);
+  if (err && err.code === 3 && t) {
+    t.decodeErrors = (t.decodeErrors || 0) + 1;
+    if (decodeRetries < 3) {
+      decodeRetries += 1;
+      logNotable('RÉCUPÉRATION', `frame MP3 corrompue → saut de +3s sur la MÊME station (tentative ${decodeRetries}/3)`);
+      if (recoverDecode(t)) return;
+      logEvent('error', 'récupération impossible (URL absente) → zapping');
+    } else {
+      logNotable('DÉCODE', `3 récupérations déjà tentées sur cette passe → on quitte ${fmtStation(t)}`);
+    }
+  }
   if (!powered || tracks.length < 2) {
     logEvent('error', 'pas de zapping (radio éteinte ou une seule piste)');
     return;
@@ -643,12 +698,7 @@ audio.addEventListener('playing', () => {
   }, 1500);
 });
 
-if ('mediaSession' in navigator) {
-  navigator.mediaSession.setActionHandler('previoustrack', prev);
-  navigator.mediaSession.setActionHandler('nexttrack', next);
-  navigator.mediaSession.setActionHandler('play', () => powerOn('écran verrouillé'));
-  navigator.mediaSession.setActionHandler('pause', () => powerOff('écran verrouillé'));
-}
+syncMediaSession();
 
 function renderStationList() {
   const box = $('stationList');
@@ -671,7 +721,7 @@ function renderStationList() {
     f.textContent = Number.isFinite(t.freq) ? t.freq.toFixed(1) : '--.-';
     const n = document.createElement('span');
     n.className = 'st-name';
-    n.textContent = t.name;
+    n.textContent = (t.decodeErrors ? `⚠ (${t.decodeErrors}) ` : '') + t.name;
     const del = document.createElement('button');
     del.className = 'st-del';
     del.setAttribute('aria-label', `Supprimer ${t.name}`);
