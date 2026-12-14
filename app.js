@@ -109,6 +109,20 @@ function signalLevel(t) {
 
 async function loadLibrary() {
   const recs = await getAll(S_TRACKS);
+  const used = new Set(recs.map((r) => r.freq).filter((f) => Number.isFinite(f)));
+  for (const rec of recs) {
+    let dirty = false;
+    if (!Number.isFinite(rec.freq)) {
+      rec.freq = pickFreq(used);
+      used.add(rec.freq);
+      dirty = true;
+    }
+    if (!Number.isFinite(rec.duration)) { rec.duration = 0; dirty = true; }
+    if (!Number.isFinite(rec.phase)) { rec.phase = 0; dirty = true; }
+    if (dirty) {
+      try { await putRecord(rec); } catch (e) {}
+    }
+  }
   recs.sort((a, b) => a.freq - b.freq);
   tracks = recs.map(({ blob, ...meta }) => meta);
   epoch = await getMeta('epoch');
@@ -140,7 +154,7 @@ function paintPresets() {
     const i = Number(btn.dataset.i);
     const id = presets[i];
     const t = id ? tracks.find((x) => x.id === id) : null;
-    btn.textContent = t ? t.freq.toFixed(1) : String(i + 1);
+    btn.textContent = t && Number.isFinite(t.freq) ? t.freq.toFixed(1) : String(i + 1);
     btn.classList.toggle('saved', !!t);
   });
 }
@@ -148,14 +162,15 @@ function paintPresets() {
 function paintStation() {
   const t = tracks[current];
   if (!t) return;
-  const pct = ((t.freq - FREQ_MIN) / (FREQ_MAX - FREQ_MIN)) * 100;
+  const freq = Number.isFinite(t.freq) ? t.freq : FREQ_MIN;
+  const pct = ((freq - FREQ_MIN) / (FREQ_MAX - FREQ_MIN)) * 100;
   $('needle').style.left = `${Math.min(99, Math.max(1, pct))}%`;
-  $('freq').textContent = t.freq.toFixed(1);
+  $('freq').textContent = freq.toFixed(1);
   const level = signalLevel(t);
   document.querySelectorAll('#signal i').forEach((bar, i) => {
     bar.classList.toggle('a', i < level);
   });
-  const label = `VICE FM ${t.freq.toFixed(1)}  •  ${t.name.toUpperCase()}  •  `;
+  const label = `VICE FM ${freq.toFixed(1)}  •  ${t.name.toUpperCase()}  •  `;
   $('rds').textContent = label + label;
   $('rds').style.animation = 'none';
   void $('rds').offsetWidth;
@@ -184,7 +199,7 @@ async function playCurrent() {
   if ('mediaSession' in navigator) {
     navigator.mediaSession.metadata = new MediaMetadata({
       title: t.name,
-      artist: `VICE FM ${t.freq.toFixed(1)}`,
+      artist: `VICE FM ${(Number.isFinite(t.freq) ? t.freq : FREQ_MIN).toFixed(1)}`,
       album: 'VICE FM · 1986',
     });
   }
@@ -286,13 +301,17 @@ async function importFiles(fileList) {
   if (!files.length) return;
   importBusy = true;
   const wasEmpty = !tracks.length;
+  const currentId = tracks[current] ? tracks[current].id : null;
+  const fromPlayer = !$('playerView').classList.contains('hidden');
   $('emptyMsg').classList.add('hidden');
   $('importing').classList.remove('hidden');
-  const used = new Set(tracks.map((t) => t.freq));
+  const used = new Set(tracks.map((t) => t.freq).filter((f) => Number.isFinite(f)));
   let done = 0;
   for (const f of files) {
-    $('importStatus').textContent = `Import ${done + 1}/${files.length} — ${f.name}`;
+    const msg = `Import ${done + 1}/${files.length} — ${f.name}`;
+    $('importStatus').textContent = msg;
     $('importBar').style.width = `${(done / files.length) * 100}%`;
+    if (fromPlayer) $('count').textContent = msg;
     const duration = await readDuration(f);
     const t = {
       id: `${Date.now()}-${done}-${Math.floor(Math.random() * 1e9).toString(36)}`,
@@ -322,6 +341,13 @@ async function importFiles(fileList) {
   $('fileInput2').value = '';
   current = -1;
   await loadLibrary();
+  if (currentId) {
+    const idx = tracks.findIndex((t) => t.id === currentId);
+    if (idx >= 0) current = idx;
+  }
+  if (current < 0 && tracks.length) current = Math.floor(Math.random() * tracks.length);
+  paintPresets();
+  paintStation();
   if (wasEmpty && tracks.length) {
     powerOn();
   }
