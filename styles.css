@@ -491,3 +491,21 @@ main {
 .st-del:active {
   background: rgba(255, 59, 59, 0.25);
 }
+
+#debugLog {
+  width: 100%;
+  max-height: 130px;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  font-family: 'SF Mono', Menlo, monospace;
+  font-size: 9px;
+  line-height: 1.5;
+  color: var(--cyan);
+  background: rgba(0, 0, 0, 0.45);
+  border: 1px dashed rgba(0, 229, 255, 0.4);
+  border-radius: 10px;
+  padding: 8px;
+  text-align: left;
+  white-space: pre-wrap;
+  word-break: break-all;
+}

@@ -19,6 +19,50 @@ audio.preload = 'auto';
 
 const $ = (id) => document.getElementById(id);
 
+const eventLog = [];
+let switchCount = 0;
+let intentionalPause = false;
+
+function fmtStation(t) {
+  if (!t) return '(aucune)';
+  const f = Number.isFinite(t.freq) ? t.freq.toFixed(1) : '?';
+  return `${f} «${t.name}»`;
+}
+
+function renderEventLog() {
+  const box = $('debugLog');
+  if (!box) return;
+  box.textContent = eventLog.slice(0, 8).join('\n');
+}
+
+function logSwitch(origin, extra) {
+  switchCount += 1;
+  const ts = new Date().toTimeString().slice(0, 8);
+  const detail = `#${switchCount} origine=${origin}${extra ? ' | ' + extra : ''}`;
+  console.log(`%c[VICE FM][SWITCH] ${detail}`, 'color:#ff2d95;font-weight:bold');
+  eventLog.unshift(`${ts} SWITCH ${detail}`);
+  if (eventLog.length > 12) eventLog.length = 12;
+  renderEventLog();
+}
+
+function logEvent(tag, detail) {
+  console.log(`[VICE FM][${tag}] ${detail}`);
+}
+
+function logNotable(tag, detail) {
+  const ts = new Date().toTimeString().slice(0, 8);
+  console.log(`%c[VICE FM][${tag}] ${detail}`, 'color:#00e5ff');
+  eventLog.unshift(`${ts} ${tag} ${detail}`);
+  if (eventLog.length > 12) eventLog.length = 12;
+  renderEventLog();
+}
+
+function pauseAudio(where) {
+  intentionalPause = true;
+  logEvent('pause', `demande volontaire (${where})`);
+  audio.pause();
+}
+
 function tx(store, mode) {
   return db.transaction(store, mode).objectStore(store);
 }
@@ -190,12 +234,19 @@ function seekPos(t) {
 }
 
 function startSrc(t, url) {
-  if (audio.src !== url) {
+  const sameSrc = audio.src === url;
+  logEvent('load', `${fmtStation(t)} | mêmeSrc=${sameSrc} | seek prévu → ${seekPos(t).toFixed(1)}s (radioPos)`);
+  if (!sameSrc) {
     audio.src = url;
     audio.load();
   }
   const seek = () => {
-    try { audio.currentTime = seekPos(t); } catch (e) {}
+    try {
+      audio.currentTime = seekPos(t);
+      logEvent('seek', `${fmtStation(t)} currentTime=${audio.currentTime.toFixed(1)}s`);
+    } catch (e) {
+      logEvent('seek', `ÉCHEC du seek sur ${fmtStation(t)} : ${e && e.message}`);
+    }
   };
   if (audio.readyState >= 1) seek();
   else {
@@ -281,15 +332,28 @@ const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
 
 let tuning = false;
 
-async function tuneTo(idx) {
-  if (!tracks.length || tuning) return;
+async function tuneTo(idx, origin) {
+  if (!tracks.length) {
+    logEvent('tune', `IGNORÉ : aucune piste — origine=${origin || '?'}`);
+    return;
+  }
+  if (tuning) {
+    logEvent('tune', `IGNORÉ : tuning déjà en cours — origine=${origin || '?'}`);
+    return;
+  }
   tuning = true;
   try {
+    const from = tracks[current];
+    const fromIdx = current;
     current = ((idx % tracks.length) + tracks.length) % tracks.length;
+    logSwitch(origin || '?', `${fmtStation(from)} (idx ${fromIdx}) → ${fmtStation(tracks[current])} (idx ${current}) | powered=${powered}`);
     paintStation();
-    if (!powered) return;
+    if (!powered) {
+      logEvent('tune', 'radio éteinte : affichage seul, pas de chargement audio');
+      return;
+    }
     staticNoise(true);
-    audio.pause();
+    pauseAudio('tuning');
     await sleep(380);
     playCurrent();
     staticNoise(false);
@@ -298,23 +362,28 @@ async function tuneTo(idx) {
   }
 }
 function next() {
-  tuneTo(current + 1);
+  tuneTo(current + 1, 'bouton ⏭');
 }
 function prev() {
-  tuneTo(current - 1);
+  tuneTo(current - 1, 'bouton ⏮');
 }
 
-function powerOn() {
-  if (!tracks.length || importBusy) return;
+function powerOn(origin) {
+  if (!tracks.length || importBusy) {
+    logEvent('power', `ON ignoré (pistes=${tracks.length}, importBusy=${importBusy})`);
+    return;
+  }
   ensureCtx();
   powered = true;
   updatePowerUI();
+  logEvent('power', `ON — origine=${origin || '?'}`);
   playCurrent();
 }
 
-function powerOff() {
+function powerOff(origin) {
   powered = false;
-  audio.pause();
+  logEvent('power', `OFF — origine=${origin || '?'} | ${fmtStation(tracks[current])} currentTime=${Number.isFinite(audio.currentTime) ? audio.currentTime.toFixed(1) : '?'}`);
+  pauseAudio('power off');
   staticNoise(false);
   updatePowerUI();
 }
@@ -393,8 +462,8 @@ $('powerBtn').addEventListener('click', async () => {
   if (navigator.storage && navigator.storage.persist) {
     try { await navigator.storage.persist(); } catch (e) {}
   }
-  if (powered) powerOff();
-  else powerOn();
+  if (powered) powerOff('bouton power');
+  else powerOn('bouton power');
 });
 $('nextBtn').addEventListener('click', next);
 $('prevBtn').addEventListener('click', prev);
@@ -448,7 +517,7 @@ function gotoPreset(i) {
   const id = presets[i];
   if (!id) return;
   const idx = tracks.findIndex((t) => t.id === id);
-  if (idx >= 0) tuneTo(idx);
+  if (idx >= 0) tuneTo(idx, `preset ${i + 1}`);
 }
 
 document.querySelectorAll('.preset').forEach((btn) => {
@@ -461,8 +530,23 @@ attachLongPress($('logoBtn'), () => {
   $('service').classList.toggle('hidden');
 });
 
-audio.addEventListener('play', updatePowerUI);
-audio.addEventListener('pause', updatePowerUI);
+audio.addEventListener('play', () => {
+  updatePowerUI();
+  logEvent('play', `${fmtStation(tracks[current])} currentTime=${Number.isFinite(audio.currentTime) ? audio.currentTime.toFixed(1) : '?'}`);
+});
+audio.addEventListener('pause', () => {
+  updatePowerUI();
+  if (intentionalPause) {
+    intentionalPause = false;
+    logEvent('pause', `volontaire (app) | ${fmtStation(tracks[current])} currentTime=${Number.isFinite(audio.currentTime) ? audio.currentTime.toFixed(1) : '?'}`);
+  } else {
+    logNotable('PAUSE-EXTERNE', `${fmtStation(tracks[current])} currentTime=${Number.isFinite(audio.currentTime) ? audio.currentTime.toFixed(1) : '?'} — iOS a mis en pause tout seul (interruption, verrouillage, économie d'énergie ?)`);
+  }
+});
+
+document.addEventListener('visibilitychange', () => {
+  logEvent('visibility', `${document.hidden ? 'page CACHÉE par iOS' : 'page revient au premier plan'} | paused=${audio.paused} | currentTime=${Number.isFinite(audio.currentTime) ? audio.currentTime.toFixed(1) : '?'} | ${fmtStation(tracks[current])}`);
+});
 
 let playingSince = 0;
 let lastErrTune = 0;
@@ -485,23 +569,38 @@ function correctDurationFromEnd(t) {
 }
 
 audio.addEventListener('ended', () => {
-  if (!powered) return;
   const t = tracks[current];
-  const premature = Date.now() - playingSince < 2500;
+  const elapsed = Date.now() - playingSince;
+  const premature = elapsed < 2500;
+  const durBefore = t ? t.duration : null;
+  if (!powered) {
+    logEvent('ended', `ignoré (radio éteinte) | ${fmtStation(t)}`);
+    return;
+  }
   correctDurationFromEnd(t);
+  logEvent('ended', `${fmtStation(t)} | duréeStockée=${durBefore} → ${t ? t.duration : '?'} | duréeSafari=${audio.duration} | currentTime=${audio.currentTime.toFixed(1)} | écouléDepuisPlaying=${elapsed}ms | verdict=${premature ? 'FIN PRÉMATURÉE' : 'fin normale'}`);
   if (premature) {
+    logNotable('FIN-PRÉMATURÉE', `${fmtStation(t)} — fin après ${elapsed}ms → durée corrigée, re-seek de la MÊME station (pas de zapping)`);
     playCurrent();
     return;
   }
-  tuneTo(current + 1);
+  tuneTo(current + 1, 'AUTO: fin de morceau');
 });
 
 audio.addEventListener('error', () => {
-  if (!powered || tracks.length < 2) return;
+  const err = audio.error;
+  logNotable('ERREUR-AUDIO', `code=${err ? err.code : '?'} msg=${err ? err.message : '?'} | ${fmtStation(tracks[current])} | src=${audio.src ? audio.src.slice(0, 48) : '(aucune)'}`);
+  if (!powered || tracks.length < 2) {
+    logEvent('error', 'pas de zapping (radio éteinte ou une seule piste)');
+    return;
+  }
   const now = Date.now();
-  if (now - lastErrTune < 10000) return;
+  if (now - lastErrTune < 10000) {
+    logEvent('error', 'auto-skip BLOQUÉ par le garde 10s');
+    return;
+  }
   lastErrTune = now;
-  tuneTo(current + 1);
+  tuneTo(current + 1, 'AUTO: erreur audio');
 });
 
 async function persistDuration(t, d) {
@@ -521,8 +620,10 @@ audio.addEventListener('durationchange', () => {
   if (!t || !audio.src) return;
   const d = audio.duration;
   if (!Number.isFinite(d) || d <= 0 || Math.abs(d - t.duration) < 1) return;
+  const willReseek = !audio.paused && audio.currentTime > d - 0.5;
+  logEvent('durationchange', `${fmtStation(t)} duréeStockée=${t.duration} → duréeSafari=${d.toFixed(1)} | currentTime=${audio.currentTime.toFixed(1)} | re-seek=${willReseek}`);
   persistDuration(t, d);
-  if (!audio.paused && audio.currentTime > d - 0.5) {
+  if (willReseek) {
     try { audio.currentTime = seekPos(t); } catch (e) {}
   }
 });
@@ -545,8 +646,8 @@ audio.addEventListener('playing', () => {
 if ('mediaSession' in navigator) {
   navigator.mediaSession.setActionHandler('previoustrack', prev);
   navigator.mediaSession.setActionHandler('nexttrack', next);
-  navigator.mediaSession.setActionHandler('play', powerOn);
-  navigator.mediaSession.setActionHandler('pause', powerOff);
+  navigator.mediaSession.setActionHandler('play', () => powerOn('écran verrouillé'));
+  navigator.mediaSession.setActionHandler('pause', () => powerOff('écran verrouillé'));
 }
 
 function renderStationList() {
@@ -588,7 +689,7 @@ async function deleteStation(id) {
   if (!confirm(`Supprimer la station ${freqTxt} — ${t.name} ?`)) return;
   const wasCurrent = current >= 0 && tracks[current] && tracks[current].id === id;
   if (wasCurrent) {
-    audio.pause();
+    pauseAudio('suppression station courante');
     audio.removeAttribute('src');
     staticNoise(false);
   }
@@ -618,7 +719,7 @@ async function deleteStation(id) {
   if (wasCurrent) {
     current = Math.min(idx < 0 ? 0 : idx, tracks.length - 1);
     if (powered) {
-      tuneTo(current);
+      tuneTo(current, 'AUTO: station courante supprimée');
     } else {
       paintStation();
     }
