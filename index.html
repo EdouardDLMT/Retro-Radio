@@ -67,9 +67,13 @@
       <button id="nextBtn" class="btn round" aria-label="Station suivante">⏭</button>
     </div>
     <p class="hint">Appui long sur le logo = réglages · appui long sur 1–6 = mémoriser la station</p>
-    <div id="service" class="row hidden">
-      <button id="addBtn" class="btn ghost">+ STATIONS</button>
-      <button id="resetBtn" class="btn ghost">RESET</button>
+    <div id="service" class="hidden">
+      <div class="row">
+        <button id="addBtn" class="btn ghost">+ STATIONS</button>
+        <button id="listBtn" class="btn ghost">PISTES</button>
+        <button id="resetBtn" class="btn ghost">RESET</button>
+      </div>
+      <div id="stationList" class="hidden"></div>
     </div>
     <input id="fileInput2" type="file" accept="audio/*,.mp3" multiple hidden>
   </section>
