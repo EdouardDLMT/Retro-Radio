@@ -46,6 +46,9 @@ function getMeta(key) {
 function clearStore(store) {
   return req(tx(store, 'readwrite').clear());
 }
+function delRecord(id) {
+  return req(tx(S_TRACKS, 'readwrite').delete(id));
+}
 
 function openDb() {
   return new Promise((res, rej) => {
@@ -546,6 +549,91 @@ if ('mediaSession' in navigator) {
   navigator.mediaSession.setActionHandler('pause', powerOff);
 }
 
+function renderStationList() {
+  const box = $('stationList');
+  box.innerHTML = '';
+  if (!tracks.length) {
+    const empty = document.createElement('div');
+    empty.className = 'st-row';
+    const txt = document.createElement('span');
+    txt.className = 'st-name';
+    txt.textContent = 'Aucune station en mémoire';
+    empty.appendChild(txt);
+    box.appendChild(empty);
+    return;
+  }
+  for (const t of tracks) {
+    const row = document.createElement('div');
+    row.className = 'st-row';
+    const f = document.createElement('span');
+    f.className = 'st-freq';
+    f.textContent = Number.isFinite(t.freq) ? t.freq.toFixed(1) : '--.-';
+    const n = document.createElement('span');
+    n.className = 'st-name';
+    n.textContent = t.name;
+    const del = document.createElement('button');
+    del.className = 'st-del';
+    del.setAttribute('aria-label', `Supprimer ${t.name}`);
+    del.textContent = '✕';
+    del.addEventListener('click', () => deleteStation(t.id));
+    row.append(f, n, del);
+    box.appendChild(row);
+  }
+}
+
+async function deleteStation(id) {
+  const t = tracks.find((x) => x.id === id);
+  if (!t || importBusy) return;
+  const freqTxt = Number.isFinite(t.freq) ? t.freq.toFixed(1) : '?';
+  if (!confirm(`Supprimer la station ${freqTxt} — ${t.name} ?`)) return;
+  const wasCurrent = current >= 0 && tracks[current] && tracks[current].id === id;
+  if (wasCurrent) {
+    audio.pause();
+    audio.removeAttribute('src');
+    staticNoise(false);
+  }
+  const u = urlMap.get(id);
+  if (u) {
+    URL.revokeObjectURL(u);
+    urlMap.delete(id);
+  }
+  try { await delRecord(id); } catch (e) {}
+  const idx = tracks.findIndex((x) => x.id === id);
+  if (idx >= 0) tracks.splice(idx, 1);
+  presets = presets.map((p) => (p === id ? null : p));
+  try { await putMeta('presets', presets); } catch (e) {}
+  paintPresets();
+  renderStationList();
+  $('count').textContent = `${tracks.length} station${tracks.length > 1 ? 's' : ''} en mémoire`;
+  if (!tracks.length) {
+    current = -1;
+    epoch = null;
+    try { await putMeta('epoch', null); } catch (e) {}
+    $('stationList').classList.add('hidden');
+    $('service').classList.add('hidden');
+    $('playerView').classList.add('hidden');
+    $('importView').classList.remove('hidden');
+    return;
+  }
+  if (wasCurrent) {
+    current = Math.min(idx < 0 ? 0 : idx, tracks.length - 1);
+    if (powered) {
+      tuneTo(current);
+    } else {
+      paintStation();
+    }
+  } else if (current >= idx && idx >= 0) {
+    current -= 1;
+  }
+}
+
+$('listBtn').addEventListener('click', () => {
+  const box = $('stationList');
+  const opening = box.classList.contains('hidden');
+  if (opening) renderStationList();
+  box.classList.toggle('hidden', !opening);
+});
+
 $('resetBtn').addEventListener('click', async () => {
   const ok = confirm('Effacer toutes les stations de VICE FM ?');
   if (!ok) return;
@@ -553,6 +641,8 @@ $('resetBtn').addEventListener('click', async () => {
   audio.removeAttribute('src');
   for (const u of urlMap.values()) URL.revokeObjectURL(u);
   urlMap.clear();
+  $('stationList').innerHTML = '';
+  $('stationList').classList.add('hidden');
   await clearStore(S_TRACKS);
   await clearStore(S_META);
   epoch = null;

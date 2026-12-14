@@ -425,3 +425,69 @@ main {
   align-items: center;
   gap: 20px;
 }
+
+#service {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  max-width: 420px;
+}
+
+#stationList {
+  width: 100%;
+  max-height: 240px;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 12px;
+  background: rgba(22, 2, 58, 0.85);
+  padding: 4px;
+}
+
+.st-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.st-row:last-child {
+  border-bottom: none;
+}
+
+.st-freq {
+  color: var(--cyan);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  min-width: 42px;
+  text-shadow: 0 0 6px rgba(0, 229, 255, 0.5);
+}
+
+.st-name {
+  flex: 1;
+  color: #fff;
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.st-del {
+  background: transparent;
+  border: 1px solid rgba(255, 59, 59, 0.6);
+  color: #ff6b6b;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  font-size: 14px;
+  cursor: pointer;
+  font-family: inherit;
+  flex-shrink: 0;
+}
+
+.st-del:active {
+  background: rgba(255, 59, 59, 0.25);
+}
