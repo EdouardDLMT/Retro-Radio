@@ -464,10 +464,6 @@ audio.addEventListener('pause', updatePowerUI);
 let playingSince = 0;
 let lastErrTune = 0;
 
-audio.addEventListener('playing', () => {
-  playingSince = Date.now();
-});
-
 function correctDurationFromEnd(t) {
   if (!t) return;
   const d = audio.duration;
@@ -505,12 +501,9 @@ audio.addEventListener('error', () => {
   tuneTo(current + 1);
 });
 
-audio.addEventListener('durationchange', async () => {
-  const t = tracks[current];
-  if (!t || !audio.src) return;
-  const d = audio.duration;
-  if (!Number.isFinite(d) || d <= 0) return;
-  if (Math.abs(d - t.duration) < 1) return;
+async function persistDuration(t, d) {
+  t.duration = d;
+  paintStation();
   try {
     const rec = await get(S_TRACKS, t.id);
     if (rec && rec.blob) {
@@ -518,11 +511,32 @@ audio.addEventListener('durationchange', async () => {
       await putRecord(rec);
     }
   } catch (e) {}
-  t.duration = d;
-  paintStation();
-  if (!audio.paused) {
+}
+
+audio.addEventListener('durationchange', () => {
+  const t = tracks[current];
+  if (!t || !audio.src) return;
+  const d = audio.duration;
+  if (!Number.isFinite(d) || d <= 0 || Math.abs(d - t.duration) < 1) return;
+  persistDuration(t, d);
+  if (!audio.paused && audio.currentTime > d - 0.5) {
     try { audio.currentTime = seekPos(t); } catch (e) {}
   }
+});
+
+let durSyncTimer = null;
+
+audio.addEventListener('playing', () => {
+  playingSince = Date.now();
+  if (durSyncTimer) clearTimeout(durSyncTimer);
+  durSyncTimer = setTimeout(() => {
+    durSyncTimer = null;
+    const t = tracks[current];
+    if (!t || !powered || audio.paused) return;
+    const d = audio.duration;
+    if (!Number.isFinite(d) || d <= 0 || Math.abs(d - t.duration) <= 1) return;
+    persistDuration(t, d);
+  }, 1500);
 });
 
 if ('mediaSession' in navigator) {
