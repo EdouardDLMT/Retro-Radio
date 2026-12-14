@@ -10,8 +10,8 @@ let tracks = [];
 let epoch = null;
 let current = -1;
 let powered = false;
-let objectUrl = null;
 let importBusy = false;
+const urlMap = new Map();
 let presets = [null, null, null, null, null, null];
 
 const audio = new Audio();
@@ -125,6 +125,9 @@ async function loadLibrary() {
   }
   recs.sort((a, b) => a.freq - b.freq);
   tracks = recs.map(({ blob, ...meta }) => meta);
+  for (const rec of recs) {
+    if (rec.blob && !urlMap.has(rec.id)) urlMap.set(rec.id, URL.createObjectURL(rec.blob));
+  }
   epoch = await getMeta('epoch');
   const savedPresets = await getMeta('presets');
   if (Array.isArray(savedPresets)) presets = savedPresets;
@@ -177,25 +180,34 @@ function paintStation() {
   $('rds').style.animation = '';
 }
 
-async function playCurrent() {
-  const t = tracks[current];
-  if (!t) return;
-  paintStation();
-  if (objectUrl) URL.revokeObjectURL(objectUrl);
-  const rec = await get(S_TRACKS, t.id);
-  if (!rec || !rec.blob) return;
-  const url = URL.createObjectURL(rec.blob);
-  objectUrl = url;
-  audio.src = url;
-  audio.load();
-  await new Promise((res) => {
-    if (audio.readyState >= 1) res();
-    else audio.addEventListener('loadedmetadata', res, { once: true });
-  });
-  if (objectUrl !== url) return;
-  try { audio.currentTime = radioPos(t); } catch (e) {}
-  if (!powered) return;
-  try { await audio.play(); } catch (e) {}
+function seekPos(t) {
+  const d = Number.isFinite(t.duration) && t.duration > 1 ? t.duration : 0;
+  const p = radioPos(t);
+  return d ? Math.min(p, d - 0.5) : 0;
+}
+
+function startSrc(t, url) {
+  if (audio.src !== url) {
+    audio.src = url;
+    audio.load();
+  }
+  const seek = () => {
+    try { audio.currentTime = seekPos(t); } catch (e) {}
+  };
+  if (audio.readyState >= 1) seek();
+  else {
+    audio.addEventListener('loadedmetadata', () => {
+      if (audio.src === url) seek();
+    }, { once: true });
+  }
+  if (powered) {
+    audio.play().catch((e) => {
+      if (e && e.name === 'NotAllowedError') {
+        powered = false;
+        updatePowerUI();
+      }
+    });
+  }
   if ('mediaSession' in navigator) {
     navigator.mediaSession.metadata = new MediaMetadata({
       title: t.name,
@@ -203,6 +215,23 @@ async function playCurrent() {
       album: 'VICE FM · 1986',
     });
   }
+}
+
+function playCurrent() {
+  const t = tracks[current];
+  if (!t) return;
+  paintStation();
+  let url = urlMap.get(t.id);
+  if (url) {
+    startSrc(t, url);
+    return;
+  }
+  get(S_TRACKS, t.id).then((rec) => {
+    if (!rec || !rec.blob) return;
+    const u = URL.createObjectURL(rec.blob);
+    urlMap.set(t.id, u);
+    if (tracks[current] === t) startSrc(t, u);
+  });
 }
 
 let audioCtx = null;
@@ -255,7 +284,7 @@ async function tuneTo(idx) {
   staticNoise(true);
   audio.pause();
   await sleep(380);
-  await playCurrent();
+  playCurrent();
   staticNoise(false);
 }
 function next() {
@@ -265,21 +294,12 @@ function prev() {
   tuneTo(current - 1);
 }
 
-async function powerOn() {
+function powerOn() {
   if (!tracks.length || importBusy) return;
   ensureCtx();
   powered = true;
   updatePowerUI();
-  if (!audio.src) {
-    await playCurrent();
-    return;
-  }
-  const t = tracks[current];
-  if (t && t.duration) {
-    try { audio.currentTime = radioPos(t); } catch (e) {}
-  }
-  try { await audio.play(); } catch (e) {}
-  updatePowerUI();
+  playCurrent();
 }
 
 function powerOff() {
@@ -324,6 +344,7 @@ async function importFiles(fileList) {
     };
     used.add(t.freq);
     await putRecord(t);
+    urlMap.set(t.id, URL.createObjectURL(f));
     done += 1;
     $('importBar').style.width = `${(done / files.length) * 100}%`;
   }
@@ -455,7 +476,7 @@ audio.addEventListener('durationchange', async () => {
   t.duration = d;
   paintStation();
   if (!audio.paused) {
-    try { audio.currentTime = radioPos(t); } catch (e) {}
+    try { audio.currentTime = seekPos(t); } catch (e) {}
   }
 });
 
@@ -471,8 +492,8 @@ $('resetBtn').addEventListener('click', async () => {
   if (!ok) return;
   powerOff();
   audio.removeAttribute('src');
-  if (objectUrl) URL.revokeObjectURL(objectUrl);
-  objectUrl = null;
+  for (const u of urlMap.values()) URL.revokeObjectURL(u);
+  urlMap.clear();
   await clearStore(S_TRACKS);
   await clearStore(S_META);
   epoch = null;
