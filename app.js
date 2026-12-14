@@ -4,6 +4,7 @@ const S_TRACKS = 'tracks';
 const S_META = 'meta';
 const FREQ_MIN = 87.5;
 const FREQ_MAX = 108.0;
+const DEBUG = true;
 
 let db = null;
 let tracks = [];
@@ -39,19 +40,20 @@ function logSwitch(origin, extra) {
   switchCount += 1;
   const ts = new Date().toTimeString().slice(0, 8);
   const detail = `#${switchCount} origine=${origin}${extra ? ' | ' + extra : ''}`;
-  console.log(`%c[VICE FM][SWITCH] ${detail}`, 'color:#ff2d95;font-weight:bold');
+  if (DEBUG) console.log(`%c[VICE FM][SWITCH] ${detail}`, 'color:#ff2d95;font-weight:bold');
   eventLog.unshift(`${ts} SWITCH ${detail}`);
   if (eventLog.length > 12) eventLog.length = 12;
   renderEventLog();
 }
 
 function logEvent(tag, detail) {
+  if (!DEBUG) return;
   console.log(`[VICE FM][${tag}] ${detail}`);
 }
 
 function logNotable(tag, detail) {
   const ts = new Date().toTimeString().slice(0, 8);
-  console.log(`%c[VICE FM][${tag}] ${detail}`, 'color:#00e5ff');
+  if (DEBUG) console.log(`%c[VICE FM][${tag}] ${detail}`, 'color:#00e5ff');
   eventLog.unshift(`${ts} ${tag} ${detail}`);
   if (eventLog.length > 12) eventLog.length = 12;
   renderEventLog();
@@ -172,9 +174,6 @@ async function loadLibrary() {
   }
   recs.sort((a, b) => a.freq - b.freq);
   tracks = recs.map(({ blob, ...meta }) => meta);
-  for (const rec of recs) {
-    if (rec.blob && !urlMap.has(rec.id)) urlMap.set(rec.id, URL.createObjectURL(rec.blob));
-  }
   epoch = await getMeta('epoch');
   const savedPresets = await getMeta('presets');
   if (Array.isArray(savedPresets)) presets = savedPresets;
@@ -213,8 +212,10 @@ function paintStation() {
   const t = tracks[current];
   if (!t) return;
   const freq = Number.isFinite(t.freq) ? t.freq : FREQ_MIN;
-  const pct = ((freq - FREQ_MIN) / (FREQ_MAX - FREQ_MIN)) * 100;
-  $('needle').style.left = `${Math.min(99, Math.max(1, pct))}%`;
+  const pct = Math.min(99, Math.max(1, ((freq - FREQ_MIN) / (FREQ_MAX - FREQ_MIN)) * 100));
+  const dial = $('needle').parentElement;
+  const dialW = dial ? dial.clientWidth : 0;
+  $('needle').style.transform = `translateX(${(pct / 100) * dialW}px)`;
   $('freq').textContent = freq.toFixed(1);
   const level = signalLevel(t);
   document.querySelectorAll('#signal i').forEach((bar, i) => {
@@ -222,9 +223,12 @@ function paintStation() {
   });
   const label = `VICE FM ${freq.toFixed(1)}  •  ${t.name.toUpperCase()}  •  `;
   $('rds').textContent = label + label;
-  $('rds').style.animation = 'none';
-  void $('rds').offsetWidth;
-  $('rds').style.animation = '';
+  const rds = $('rds');
+  if (typeof rds.getAnimations === 'function') {
+    rds.getAnimations().forEach((a) => {
+      try { a.currentTime = 0; } catch (e) {}
+    });
+  }
 }
 
 function seekPos(t) {
@@ -288,17 +292,28 @@ function startSrc(t, url) {
   syncMediaSession();
 }
 
+function releaseOtherUrls(keepId) {
+  for (const [id, u] of urlMap) {
+    if (id !== keepId) {
+      URL.revokeObjectURL(u);
+      urlMap.delete(id);
+    }
+  }
+}
+
 function playCurrent() {
   const t = tracks[current];
   if (!t) return;
   paintStation();
   let url = urlMap.get(t.id);
   if (url) {
+    releaseOtherUrls(t.id);
     startSrc(t, url);
     return;
   }
   get(S_TRACKS, t.id).then((rec) => {
     if (!rec || !rec.blob) return;
+    releaseOtherUrls(t.id);
     const u = URL.createObjectURL(rec.blob);
     urlMap.set(t.id, u);
     if (tracks[current] === t) startSrc(t, u);
@@ -307,6 +322,7 @@ function playCurrent() {
 
 let audioCtx = null;
 let noiseGain = null;
+let noiseSrc = null;
 
 function ensureCtx() {
   try {
@@ -335,12 +351,22 @@ function staticNoise(on) {
         src.connect(noiseGain);
         noiseGain.connect(audioCtx.destination);
         src.start();
+        noiseSrc = src;
       }
       const vol = Number.isFinite(audio.volume) ? audio.volume : 0.9;
       noiseGain.gain.cancelScheduledValues(audioCtx.currentTime);
       noiseGain.gain.setValueAtTime(0.1 * vol, audioCtx.currentTime);
     } else if (noiseGain) {
-      noiseGain.gain.setTargetAtTime(0, audioCtx.currentTime, 0.08);
+      const t0 = audioCtx.currentTime;
+      const src = noiseSrc;
+      const gain = noiseGain;
+      gain.gain.setTargetAtTime(0, t0, 0.08);
+      setTimeout(() => {
+        try { src.stop(); } catch (e) {}
+        try { gain.disconnect(); } catch (e) {}
+      }, 300);
+      noiseGain = null;
+      noiseSrc = null;
     }
   } catch (e) {}
 }
@@ -405,6 +431,7 @@ function powerOff(origin) {
   logEvent('power', `OFF — origine=${origin || '?'} | ${fmtStation(tracks[current])} currentTime=${Number.isFinite(audio.currentTime) ? audio.currentTime.toFixed(1) : '?'}`);
   pauseAudio('power off');
   staticNoise(false);
+  try { if (audioCtx && audioCtx.state === 'running') audioCtx.suspend(); } catch (e) {}
   updatePowerUI();
 }
 
@@ -412,6 +439,7 @@ function updatePowerUI() {
   const on = powered && !audio.paused;
   $('powerBtn').classList.toggle('on', on);
   $('onair').style.opacity = on ? '1' : '0.25';
+  if (document.body) document.body.classList.toggle('off', !on);
   if ('mediaSession' in navigator) {
     try { navigator.mediaSession.playbackState = on ? 'playing' : 'paused'; } catch (e) {}
   }
@@ -805,10 +833,11 @@ $('resetBtn').addEventListener('click', async () => {
   $('importView').classList.remove('hidden');
 });
 
-setInterval(() => {
+function tickClock() {
   $('clock').textContent = fmtClock();
-}, 1000);
-$('clock').textContent = fmtClock();
+  setTimeout(tickClock, 60000 - (Date.now() % 60000) + 50);
+}
+tickClock();
 
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('sw.js').catch(() => {});
