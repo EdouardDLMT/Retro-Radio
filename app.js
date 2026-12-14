@@ -7,6 +7,7 @@ let db = null;
 let tracks = [];
 let epoch = null;
 let current = -1;
+let powered = false;
 let objectUrl = null;
 let importBusy = false;
 
@@ -128,13 +129,17 @@ async function playCurrent() {
   if (objectUrl) URL.revokeObjectURL(objectUrl);
   const rec = await get(S_TRACKS, t.id);
   if (!rec || !rec.blob) return;
-  objectUrl = URL.createObjectURL(rec.blob);
-  audio.src = objectUrl;
+  const url = URL.createObjectURL(rec.blob);
+  objectUrl = url;
+  audio.src = url;
+  audio.load();
   await new Promise((res) => {
     if (audio.readyState >= 1) res();
     else audio.addEventListener('loadedmetadata', res, { once: true });
   });
+  if (objectUrl !== url) return;
   try { audio.currentTime = radioPos(t); } catch (e) {}
+  if (!powered) return;
   try { await audio.play(); } catch (e) {}
   if ('mediaSession' in navigator) {
     navigator.mediaSession.metadata = new MediaMetadata({
@@ -148,20 +153,43 @@ async function playCurrent() {
 function next() {
   if (!tracks.length) return;
   current = (current + 1) % tracks.length;
-  if (playing || !audio.paused) playCurrent();
+  if (powered) playCurrent();
   else paintStation();
 }
 function prev() {
   if (!tracks.length) return;
   current = (current - 1 + tracks.length) % tracks.length;
-  if (playing || !audio.paused) playCurrent();
+  if (powered) playCurrent();
   else paintStation();
 }
 
-function updatePlayBtn() {
-  const playingNow = playing || (!audio.paused && !!audio.src);
-  $('playBtn').textContent = playingNow ? '⏸' : '▶';
-  $('eq').classList.toggle('live', playingNow);
+async function powerOn() {
+  if (!tracks.length || importBusy) return;
+  powered = true;
+  updatePowerUI();
+  if (!audio.src) {
+    await playCurrent();
+    return;
+  }
+  const t = tracks[current];
+  if (t && t.duration) {
+    try { audio.currentTime = radioPos(t); } catch (e) {}
+  }
+  try { await audio.play(); } catch (e) {}
+  updatePowerUI();
+}
+
+function powerOff() {
+  powered = false;
+  audio.pause();
+  updatePowerUI();
+}
+
+function updatePowerUI() {
+  const on = powered && !audio.paused;
+  $('powerBtn').classList.toggle('on', on);
+  $('eq').classList.toggle('live', on);
+  $('onair').style.opacity = on ? '1' : '0.25';
 }
 
 async function importFiles(fileList) {
@@ -204,8 +232,7 @@ async function importFiles(fileList) {
   current = -1;
   await loadLibrary();
   if (wasEmpty && tracks.length) {
-    current = Math.floor(Math.random() * tracks.length);
-    playCurrent();
+    powerOn();
   }
 }
 
@@ -214,22 +241,18 @@ $('addBtn').addEventListener('click', () => $('fileInput2').click());
 $('fileInput').addEventListener('change', (e) => importFiles(e.target.files));
 $('fileInput2').addEventListener('change', (e) => importFiles(e.target.files));
 
-$('playBtn').addEventListener('click', async () => {
+$('powerBtn').addEventListener('click', async () => {
   if (navigator.storage && navigator.storage.persist) {
     try { await navigator.storage.persist(); } catch (e) {}
   }
-  if (!audio.src) {
-    await playCurrent();
-    return;
-  }
-  if (audio.paused) audio.play();
-  else audio.pause();
+  if (powered) powerOff();
+  else powerOn();
 });
 $('nextBtn').addEventListener('click', next);
 $('prevBtn').addEventListener('click', prev);
 
-audio.addEventListener('play', updatePlayBtn);
-audio.addEventListener('pause', updatePlayBtn);
+audio.addEventListener('play', updatePowerUI);
+audio.addEventListener('pause', updatePowerUI);
 audio.addEventListener('ended', next);
 audio.addEventListener('error', () => {
   if (tracks.length > 1) next();
@@ -238,14 +261,14 @@ audio.addEventListener('error', () => {
 if ('mediaSession' in navigator) {
   navigator.mediaSession.setActionHandler('previoustrack', prev);
   navigator.mediaSession.setActionHandler('nexttrack', next);
-  navigator.mediaSession.setActionHandler('play', () => audio.play());
-  navigator.mediaSession.setActionHandler('pause', () => audio.pause());
+  navigator.mediaSession.setActionHandler('play', powerOn);
+  navigator.mediaSession.setActionHandler('pause', powerOff);
 }
 
 $('resetBtn').addEventListener('click', async () => {
   const ok = confirm('Effacer toute la bibliothèque de VICE FM ?');
   if (!ok) return;
-  audio.pause();
+  powerOff();
   audio.removeAttribute('src');
   if (objectUrl) URL.revokeObjectURL(objectUrl);
   objectUrl = null;
@@ -261,8 +284,7 @@ $('resetBtn').addEventListener('click', async () => {
 setInterval(() => {
   const t = tracks[current];
   if (!t || !t.duration) return;
-  const nowPlaying = !!audio.src && !audio.paused;
-  const pos = nowPlaying && Math.abs(audio.currentTime - radioPos(t)) < 2 ? audio.currentTime : radioPos(t);
+  const pos = radioPos(t);
   $('time').textContent = `${fmt(pos)} / ${fmt(t.duration)}`;
   $('seek').style.width = `${(pos / t.duration) * 100}%`;
 }, 250);

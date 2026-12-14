@@ -192,8 +192,18 @@ main {
   width: 104px;
   height: 104px;
   font-size: 42px;
+  border-color: var(--orange);
+  color: var(--orange);
+  opacity: 0.75;
+  box-shadow:
+    0 0 14px rgba(255, 158, 0, 0.5),
+    inset 0 0 12px rgba(255, 158, 0, 0.15);
+}
+
+.btn.round.big.on {
   border-color: var(--pink);
   color: #fff;
+  opacity: 1;
   background: linear-gradient(160deg, var(--pink), #a3126a);
   box-shadow:
     0 0 22px rgba(255, 45, 149, 0.85),
