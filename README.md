@@ -1,29 +1,39 @@
 # VICE FM
 
-PWA radio offline, rétro 80's (ambiance Vice City) : vos MP3 importés une seule fois depuis l'app Fichiers, stockés dans IndexedDB, et une grille de programme qui défile en continu comme une vraie radio hertzienne.
+PWA radio offline, rétro 80's (ambiance Vice City). Tes MP3 importés une seule fois depuis l'app Fichiers deviennent des **stations FM** : une bande 87.5 → 108.0 qui défile en continu, comme un poste autoradio. Aucune notion de début ou de fin de morceau : tu ouvres l'app, tu tombes en plein milieu de l'antenne.
 
-## Fonctionnement
+## Le modèle autoradio
 
-- **Import unique** : au premier lancement, « IMPORTER DES PISTES » ouvre l'app Fichiers. Les MP3 sont copiés en blobs dans IndexedDB, plus jamais besoin de refaire l'import.
-- **Horloge radio persistante** : une heure d'antenne (epoch) est enregistrée en base. La position de lecture d'une piste est `(maintenant − epoch) % durée`. Chaque piste « continue de défiler » en parallèle : revenir sur une piste précédente la retrouve quelques secondes plus loin, comme un direct.
-- **Ouverture sur du hasard** : à chaque lancement, l'app démarre sur une piste aléatoire, au point où elle en serait à cet instant.
-- **Offline** : le service worker met en cache l'app shell ; les pistes vivent dans IndexedDB. Aucune ressource externe (polices, icônes, CDN).
-- **iOS** : `apple-mobile-web-app-capable`, safe areas, Media Session (contrôles écran verrouillé ⏮ ⏸ ⏭), `navigator.storage.persist()` demandé pour protéger la base.
+- **Chaque MP3 = une station** : fréquence fixe attribuée à l'import sur la bande FM.
+- **Horloge radio persistante** (epoch en base) : la position dans un morceau est `(maintenant − epoch) % durée`. Rien n'est jamais affiché — pas de temps écoulé, pas de barre de progression. À la place : l'**heure réelle**, comme sur un poste.
+- **Cadran de fréquence** avec aiguille : ⏮/⏭ balayent les stations, avec **souffle de statique** (WebAudio) pendant le tuning.
+- **Bandeau RDS défilant** (station + morceau en cours) et **indicateur de signal** — pure ambiance.
+- **Bouton power ⏻** (SVG) uniquement : pas de pause. Éteinte, la radio « continue d'émettre » : en la rallumant, tu reprends au temps de l'antenne.
+- **Presets 1–6** façon autoradio : appui long = mémoriser la station, appui court = y retourner.
+- **Volume** en bas du poste, mémorisé.
+- **Réglages cachés** : appui long sur le logo → + STATIONS / RESET.
+- Les durées servent seulement à l'enchaînement automatique en fin de morceau ; elles sont corrigées à la volée via `durationchange` (contournement des durées VBR erronées de Safari).
+
+## Offline / iOS
+
+- Import unique → blobs MP3 dans IndexedDB, `navigator.storage.persist()`.
+- Service worker pour l'app shell, zéro ressource externe (icônes locales, pas de CDN ni police distante).
+- iOS 18 / iPhone XS : standalone, safe areas, Media Session (⏮ ⏸ ⏭ écran verrouillé, mappés sur tuning/power).
 
 ## Installation sur iPhone XS (iOS 18)
 
-1. Servez le dossier en HTTPS (par exemple GitHub Pages) puis ouvrez l'URL dans Safari.
+1. Ouvre https://edouarddlmt.github.io/Retro-Radio/ dans Safari.
 2. Safari → Partager → **Sur l'écran d'accueil**.
-3. Ouvrez VICE FM depuis l'icône, importez vos MP3, lancez la lecture une fois (le geste est requis par iOS).
-4. Coupez le réseau : l'application et la musique continuent de fonctionner.
+3. Ouvre VICE FM depuis l'icône, importe tes MP3, appuie sur ⏻ (le geste est requis par iOS).
+4. Mode avion : l'application et la musique continuent de fonctionner.
 
 ## Fichiers
 
 | Fichier | Rôle |
 | --- | --- |
-| `index.html` | Structure, vues import/lecteur |
+| `index.html` | Structure : façade autoradio (cadran, RDS, presets) + vue import |
 | `styles.css` | Look néon sunset 80's |
-| `app.js` | Base IndexedDB, moteur radio, Media Session |
+| `app.js` | Base IndexedDB, moteur radio (horloge persistante, tuning, statique), presets |
 | `sw.js` | Cache offline de l'app shell |
 | `manifest.webmanifest` | Manifeste PWA |
 | `*.png` | Icônes locales |
