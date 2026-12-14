@@ -233,6 +233,29 @@ function seekPos(t) {
   return d ? Math.min(p, d - 0.5) : 0;
 }
 
+function syncMediaSession() {
+  if (!('mediaSession' in navigator)) return;
+  const t = tracks[current];
+  if (t) {
+    try {
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: t.name,
+        artist: `VICE FM ${(Number.isFinite(t.freq) ? t.freq : FREQ_MIN).toFixed(1)}`,
+        album: 'VICE FM · 1986',
+      });
+    } catch (e) {}
+  }
+  try { navigator.mediaSession.setActionHandler('previoustrack', prev); } catch (e) {}
+  try { navigator.mediaSession.setActionHandler('nexttrack', next); } catch (e) {}
+  try { navigator.mediaSession.setActionHandler('play', () => powerOn('écran verrouillé')); } catch (e) {}
+  try { navigator.mediaSession.setActionHandler('pause', () => powerOff('écran verrouillé')); } catch (e) {}
+  try { navigator.mediaSession.setActionHandler('seekbackward', null); } catch (e) {}
+  try { navigator.mediaSession.setActionHandler('seekforward', null); } catch (e) {}
+  try { navigator.mediaSession.setActionHandler('seekto', null); } catch (e) {}
+  try { navigator.mediaSession.setActionHandler('stop', null); } catch (e) {}
+  try { navigator.mediaSession.playbackState = powered && !audio.paused ? 'playing' : 'paused'; } catch (e) {}
+}
+
 function startSrc(t, url) {
   const sameSrc = audio.src === url;
   logEvent('load', `${fmtStation(t)} | mêmeSrc=${sameSrc} | seek prévu → ${seekPos(t).toFixed(1)}s (radioPos)`);
@@ -262,13 +285,7 @@ function startSrc(t, url) {
       }
     });
   }
-  if ('mediaSession' in navigator) {
-    navigator.mediaSession.metadata = new MediaMetadata({
-      title: t.name,
-      artist: `VICE FM ${(Number.isFinite(t.freq) ? t.freq : FREQ_MIN).toFixed(1)}`,
-      album: 'VICE FM · 1986',
-    });
-  }
+  syncMediaSession();
 }
 
 function playCurrent() {
@@ -395,6 +412,9 @@ function updatePowerUI() {
   const on = powered && !audio.paused;
   $('powerBtn').classList.toggle('on', on);
   $('onair').style.opacity = on ? '1' : '0.25';
+  if ('mediaSession' in navigator) {
+    try { navigator.mediaSession.playbackState = on ? 'playing' : 'paused'; } catch (e) {}
+  }
 }
 
 async function importFiles(fileList) {
@@ -678,12 +698,7 @@ audio.addEventListener('playing', () => {
   }, 1500);
 });
 
-if ('mediaSession' in navigator) {
-  navigator.mediaSession.setActionHandler('previoustrack', prev);
-  navigator.mediaSession.setActionHandler('nexttrack', next);
-  navigator.mediaSession.setActionHandler('play', () => powerOn('écran verrouillé'));
-  navigator.mediaSession.setActionHandler('pause', () => powerOff('écran verrouillé'));
-}
+syncMediaSession();
 
 function renderStationList() {
   const box = $('stationList');

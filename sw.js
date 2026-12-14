@@ -1,4 +1,4 @@
-const CACHE = 'vice-fm-v10';
+const CACHE = 'vice-fm-v11';
 const ASSETS = [
   './',
   './index.html',
