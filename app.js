@@ -2,6 +2,8 @@ const DB_NAME = 'vice-fm';
 const DB_VERSION = 1;
 const S_TRACKS = 'tracks';
 const S_META = 'meta';
+const FREQ_MIN = 87.5;
+const FREQ_MAX = 108.0;
 
 let db = null;
 let tracks = [];
@@ -10,6 +12,7 @@ let current = -1;
 let powered = false;
 let objectUrl = null;
 let importBusy = false;
+let presets = [null, null, null, null, null, null];
 
 const audio = new Audio();
 audio.preload = 'auto';
@@ -75,29 +78,47 @@ function readDuration(blob) {
   });
 }
 
+function pickFreq(used) {
+  for (let i = 0; i < 80; i++) {
+    const slot = Math.floor(Math.random() * 206);
+    const f = Math.round((FREQ_MIN + slot * 0.1) * 10) / 10;
+    if (!used.has(f)) return f;
+  }
+  for (let slot = 0; slot <= 205; slot++) {
+    const f = Math.round((FREQ_MIN + slot * 0.1) * 10) / 10;
+    if (!used.has(f)) return f;
+  }
+  return FREQ_MIN;
+}
+
 function radioPos(t) {
   if (!epoch || !t || !t.duration) return 0;
   return ((Date.now() - epoch) / 1000 + (t.phase || 0)) % t.duration;
 }
 
-function fmt(s) {
-  if (!Number.isFinite(s) || s < 0) s = 0;
-  const m = Math.floor(s / 60);
-  const r = Math.floor(s % 60);
-  return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+function fmtClock() {
+  const d = new Date();
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
-function fakeFreq(t) {
+function signalLevel(t) {
   let h = 0;
   for (const c of t.id) h = (h * 31 + c.charCodeAt(0)) >>> 0;
-  return (87.5 + (h % 205) / 10).toFixed(1);
+  return 2 + (h % 4);
 }
 
 async function loadLibrary() {
   const recs = await getAll(S_TRACKS);
-  recs.sort((a, b) => a.addedAt - b.addedAt);
+  recs.sort((a, b) => a.freq - b.freq);
   tracks = recs.map(({ blob, ...meta }) => meta);
   epoch = await getMeta('epoch');
+  const savedPresets = await getMeta('presets');
+  if (Array.isArray(savedPresets)) presets = savedPresets;
+  const vol = await getMeta('volume');
+  if (Number.isFinite(vol)) {
+    audio.volume = Math.min(1, Math.max(0, vol));
+    $('vol').value = String(Math.round(audio.volume * 100));
+  }
   if (!tracks.length) {
     $('importView').classList.remove('hidden');
     $('playerView').classList.add('hidden');
@@ -105,21 +126,40 @@ async function loadLibrary() {
   }
   $('importView').classList.add('hidden');
   $('playerView').classList.remove('hidden');
-  $('count').textContent = `${tracks.length} piste${tracks.length > 1 ? 's' : ''} à bord`;
+  $('count').textContent = `${tracks.length} station${tracks.length > 1 ? 's' : ''} en mémoire`;
   if (current < 0 || current >= tracks.length) {
     current = Math.floor(Math.random() * tracks.length);
   }
+  paintPresets();
   paintStation();
   return true;
+}
+
+function paintPresets() {
+  document.querySelectorAll('.preset').forEach((btn) => {
+    const i = Number(btn.dataset.i);
+    const id = presets[i];
+    const t = id ? tracks.find((x) => x.id === id) : null;
+    btn.textContent = t ? t.freq.toFixed(1) : String(i + 1);
+    btn.classList.toggle('saved', !!t);
+  });
 }
 
 function paintStation() {
   const t = tracks[current];
   if (!t) return;
-  $('trackName').textContent = t.name;
-  $('freq').textContent = fakeFreq(t);
-  $('time').textContent = `${fmt(radioPos(t))} / ${fmt(t.duration)}`;
-  $('seek').style.width = `${(radioPos(t) / t.duration) * 100}%`;
+  const pct = ((t.freq - FREQ_MIN) / (FREQ_MAX - FREQ_MIN)) * 100;
+  $('needle').style.left = `${Math.min(99, Math.max(1, pct))}%`;
+  $('freq').textContent = t.freq.toFixed(1);
+  const level = signalLevel(t);
+  document.querySelectorAll('#signal i').forEach((bar, i) => {
+    bar.classList.toggle('a', i < level);
+  });
+  const label = `VICE FM ${t.freq.toFixed(1)}  •  ${t.name.toUpperCase()}  •  `;
+  $('rds').textContent = label + label;
+  $('rds').style.animation = 'none';
+  void $('rds').offsetWidth;
+  $('rds').style.animation = '';
 }
 
 async function playCurrent() {
@@ -144,27 +184,75 @@ async function playCurrent() {
   if ('mediaSession' in navigator) {
     navigator.mediaSession.metadata = new MediaMetadata({
       title: t.name,
-      artist: 'VICE FM',
+      artist: `VICE FM ${t.freq.toFixed(1)}`,
       album: 'VICE FM · 1986',
     });
   }
 }
 
-function next() {
+let audioCtx = null;
+let noiseGain = null;
+
+function ensureCtx() {
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    if (!audioCtx) audioCtx = new AC();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+  } catch (e) {}
+}
+
+function staticNoise(on) {
+  try {
+    ensureCtx();
+    if (!audioCtx) return;
+    if (on) {
+      if (!noiseGain) {
+        const len = audioCtx.sampleRate;
+        const buf = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+        const d = buf.getChannelData(0);
+        for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+        const src = audioCtx.createBufferSource();
+        src.buffer = buf;
+        src.loop = true;
+        noiseGain = audioCtx.createGain();
+        noiseGain.gain.value = 0;
+        src.connect(noiseGain);
+        noiseGain.connect(audioCtx.destination);
+        src.start();
+      }
+      const vol = Number.isFinite(audio.volume) ? audio.volume : 0.9;
+      noiseGain.gain.cancelScheduledValues(audioCtx.currentTime);
+      noiseGain.gain.setValueAtTime(0.1 * vol, audioCtx.currentTime);
+    } else if (noiseGain) {
+      noiseGain.gain.setTargetAtTime(0, audioCtx.currentTime, 0.08);
+    }
+  } catch (e) {}
+}
+
+const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
+
+async function tuneTo(idx) {
   if (!tracks.length) return;
-  current = (current + 1) % tracks.length;
-  if (powered) playCurrent();
-  else paintStation();
+  current = ((idx % tracks.length) + tracks.length) % tracks.length;
+  paintStation();
+  if (!powered) return;
+  staticNoise(true);
+  audio.pause();
+  await sleep(380);
+  await playCurrent();
+  staticNoise(false);
+}
+function next() {
+  tuneTo(current + 1);
 }
 function prev() {
-  if (!tracks.length) return;
-  current = (current - 1 + tracks.length) % tracks.length;
-  if (powered) playCurrent();
-  else paintStation();
+  tuneTo(current - 1);
 }
 
 async function powerOn() {
   if (!tracks.length || importBusy) return;
+  ensureCtx();
   powered = true;
   updatePowerUI();
   if (!audio.src) {
@@ -182,13 +270,13 @@ async function powerOn() {
 function powerOff() {
   powered = false;
   audio.pause();
+  staticNoise(false);
   updatePowerUI();
 }
 
 function updatePowerUI() {
   const on = powered && !audio.paused;
   $('powerBtn').classList.toggle('on', on);
-  $('eq').classList.toggle('live', on);
   $('onair').style.opacity = on ? '1' : '0.25';
 }
 
@@ -200,6 +288,7 @@ async function importFiles(fileList) {
   const wasEmpty = !tracks.length;
   $('emptyMsg').classList.add('hidden');
   $('importing').classList.remove('hidden');
+  const used = new Set(tracks.map((t) => t.freq));
   let done = 0;
   for (const f of files) {
     $('importStatus').textContent = `Import ${done + 1}/${files.length} — ${f.name}`;
@@ -208,11 +297,13 @@ async function importFiles(fileList) {
     const t = {
       id: `${Date.now()}-${done}-${Math.floor(Math.random() * 1e9).toString(36)}`,
       name: f.name.replace(/\.[^.]+$/, ''),
+      freq: pickFreq(used),
       duration,
       phase: Math.random() * 86400,
       addedAt: Date.now() + done,
       blob: f,
     };
+    used.add(t.freq);
     await putRecord(t);
     done += 1;
     $('importBar').style.width = `${(done / files.length) * 100}%`;
@@ -251,11 +342,95 @@ $('powerBtn').addEventListener('click', async () => {
 $('nextBtn').addEventListener('click', next);
 $('prevBtn').addEventListener('click', prev);
 
+$('vol').addEventListener('input', (e) => {
+  audio.volume = Number(e.target.value) / 100;
+});
+$('vol').addEventListener('change', (e) => {
+  putMeta('volume', Number(e.target.value) / 100).catch(() => {});
+});
+
+function attachLongPress(el, onLong, ms = 550) {
+  let timer = null;
+  let fired = false;
+  el.addEventListener('pointerdown', () => {
+    fired = false;
+    timer = setTimeout(() => {
+      fired = true;
+      onLong();
+    }, ms);
+  });
+  ['pointerup', 'pointerleave', 'pointercancel'].forEach((t) =>
+    el.addEventListener(t, () => {
+      if (timer) clearTimeout(timer);
+      timer = null;
+    })
+  );
+  el.addEventListener('click', (e) => {
+    if (fired) {
+      e.stopImmediatePropagation();
+      e.preventDefault();
+    }
+  }, true);
+  el.addEventListener('contextmenu', (e) => e.preventDefault());
+}
+
+async function savePreset(i) {
+  const t = tracks[current];
+  if (!t) return;
+  presets[i] = t.id;
+  try { await putMeta('presets', presets); } catch (e) {}
+  paintPresets();
+  const btn = document.querySelector(`.preset[data-i="${i}"]`);
+  if (btn) {
+    btn.classList.add('flash');
+    setTimeout(() => btn.classList.remove('flash'), 500);
+  }
+}
+
+function gotoPreset(i) {
+  const id = presets[i];
+  if (!id) return;
+  const idx = tracks.findIndex((t) => t.id === id);
+  if (idx >= 0) tuneTo(idx);
+}
+
+document.querySelectorAll('.preset').forEach((btn) => {
+  const i = Number(btn.dataset.i);
+  attachLongPress(btn, () => savePreset(i));
+  btn.addEventListener('click', () => gotoPreset(i));
+});
+
+attachLongPress($('logoBtn'), () => {
+  $('service').classList.toggle('hidden');
+});
+
 audio.addEventListener('play', updatePowerUI);
 audio.addEventListener('pause', updatePowerUI);
-audio.addEventListener('ended', next);
+audio.addEventListener('ended', () => {
+  if (powered) tuneTo(current + 1);
+});
 audio.addEventListener('error', () => {
-  if (tracks.length > 1) next();
+  if (tracks.length > 1) tuneTo(current + 1);
+});
+
+audio.addEventListener('durationchange', async () => {
+  const t = tracks[current];
+  if (!t || !audio.src) return;
+  const d = audio.duration;
+  if (!Number.isFinite(d) || d <= 0) return;
+  if (Math.abs(d - t.duration) < 1) return;
+  try {
+    const rec = await get(S_TRACKS, t.id);
+    if (rec && rec.blob) {
+      rec.duration = d;
+      await putRecord(rec);
+    }
+  } catch (e) {}
+  t.duration = d;
+  paintStation();
+  if (!audio.paused) {
+    try { audio.currentTime = radioPos(t); } catch (e) {}
+  }
 });
 
 if ('mediaSession' in navigator) {
@@ -266,7 +441,7 @@ if ('mediaSession' in navigator) {
 }
 
 $('resetBtn').addEventListener('click', async () => {
-  const ok = confirm('Effacer toute la bibliothèque de VICE FM ?');
+  const ok = confirm('Effacer toutes les stations de VICE FM ?');
   if (!ok) return;
   powerOff();
   audio.removeAttribute('src');
@@ -277,17 +452,16 @@ $('resetBtn').addEventListener('click', async () => {
   epoch = null;
   current = -1;
   tracks = [];
+  presets = [null, null, null, null, null, null];
+  $('service').classList.add('hidden');
   $('playerView').classList.add('hidden');
   $('importView').classList.remove('hidden');
 });
 
 setInterval(() => {
-  const t = tracks[current];
-  if (!t || !t.duration) return;
-  const pos = radioPos(t);
-  $('time').textContent = `${fmt(pos)} / ${fmt(t.duration)}`;
-  $('seek').style.width = `${(pos / t.duration) * 100}%`;
-}, 250);
+  $('clock').textContent = fmtClock();
+}, 1000);
+$('clock').textContent = fmtClock();
 
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('sw.js').catch(() => {});

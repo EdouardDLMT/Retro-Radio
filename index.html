@@ -24,8 +24,8 @@
     <h1 class="logo">VICE<span>FM</span></h1>
     <p class="tag">RADIO · 100% OFFLINE · 1986</p>
     <div id="emptyMsg" class="panel">
-      <p class="panel-text">Bienvenue sur VICE FM.<br>Importe tes MP3 depuis l'app Fichiers&nbsp;: ils seront copiés dans la mémoire de l'app, une seule fois, et resteront disponibles même sans réseau.</p>
-      <button id="importBtn" class="btn neon">IMPORTER DES PISTES</button>
+      <p class="panel-text">Bienvenue sur VICE FM.<br>Importe tes MP3 depuis l'app Fichiers&nbsp;: chaque morceau devient une station de ta bande FM, une seule fois, et reste disponible même sans réseau.</p>
+      <button id="importBtn" class="btn neon">IMPORTER DES STATIONS</button>
       <input id="fileInput" type="file" accept="audio/*,.mp3" multiple hidden>
     </div>
     <div id="importing" class="panel hidden">
@@ -36,25 +36,41 @@
   </section>
 
   <section id="playerView" class="view hidden">
-    <h1 class="logo small">VICE<span>FM</span></h1>
+    <h1 class="logo small" id="logoBtn">VICE<span>FM</span></h1>
     <div class="onair" id="onair"><span class="dot"></span>ON AIR</div>
     <div class="panel station">
-      <div class="freq" id="freq">88.8</div>
-      <div class="track" id="trackName">—</div>
-      <div class="eq" id="eq"><i></i><i></i><i></i><i></i><i></i></div>
-      <div class="time" id="time">00:00 / 00:00</div>
-      <div class="bar seek"><div id="seek"></div></div>
+      <div class="clock" id="clock">--:--</div>
+      <div class="dial"><div class="needle" id="needle"></div></div>
+      <div class="freqline">
+        <span class="freq" id="freq">--.-</span><span class="band">FM</span>
+      </div>
+      <div class="sig" id="signal"><i></i><i></i><i></i><i></i><i></i></div>
+      <div class="rds"><div class="rds-text" id="rds">VICE FM</div></div>
+      <div class="vol"><span>VOL</span><input id="vol" type="range" min="0" max="100" value="90"></div>
+    </div>
+    <div class="presets" id="presets">
+      <button class="preset" data-i="0">1</button>
+      <button class="preset" data-i="1">2</button>
+      <button class="preset" data-i="2">3</button>
+      <button class="preset" data-i="3">4</button>
+      <button class="preset" data-i="4">5</button>
+      <button class="preset" data-i="5">6</button>
     </div>
     <div class="controls">
-      <button id="prevBtn" class="btn round" aria-label="Piste précédente">⏮</button>
-      <button id="powerBtn" class="btn round big" aria-label="Marche / Arrêt">⏻</button>
-      <button id="nextBtn" class="btn round" aria-label="Piste suivante">⏭</button>
+      <button id="prevBtn" class="btn round" aria-label="Station précédente">⏮</button>
+      <button id="powerBtn" class="btn round big" aria-label="Marche / Arrêt">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+          <path d="M12 3v8"/>
+          <path d="M7.6 6.2a7 7 0 1 0 8.8 0"/>
+        </svg>
+      </button>
+      <button id="nextBtn" class="btn round" aria-label="Station suivante">⏭</button>
     </div>
-    <div class="row">
-      <button id="addBtn" class="btn ghost">+ PISTES</button>
+    <p class="hint">Appui long sur le logo = réglages · appui long sur 1–6 = mémoriser la station</p>
+    <div id="service" class="row hidden">
+      <button id="addBtn" class="btn ghost">+ STATIONS</button>
       <button id="resetBtn" class="btn ghost">RESET</button>
     </div>
-    <p class="hint" id="count"></p>
     <input id="fileInput2" type="file" accept="audio/*,.mp3" multiple hidden>
   </section>
 
