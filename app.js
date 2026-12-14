@@ -276,16 +276,23 @@ function staticNoise(on) {
 
 const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
 
+let tuning = false;
+
 async function tuneTo(idx) {
-  if (!tracks.length) return;
-  current = ((idx % tracks.length) + tracks.length) % tracks.length;
-  paintStation();
-  if (!powered) return;
-  staticNoise(true);
-  audio.pause();
-  await sleep(380);
-  playCurrent();
-  staticNoise(false);
+  if (!tracks.length || tuning) return;
+  tuning = true;
+  try {
+    current = ((idx % tracks.length) + tracks.length) % tracks.length;
+    paintStation();
+    if (!powered) return;
+    staticNoise(true);
+    audio.pause();
+    await sleep(380);
+    playCurrent();
+    staticNoise(false);
+  } finally {
+    tuning = false;
+  }
 }
 function next() {
   tuneTo(current + 1);
@@ -453,19 +460,50 @@ attachLongPress($('logoBtn'), () => {
 
 audio.addEventListener('play', updatePowerUI);
 audio.addEventListener('pause', updatePowerUI);
+
+let playingSince = 0;
+let lastErrTune = 0;
+
+function correctDurationFromEnd(t) {
+  if (!t) return;
+  const d = audio.duration;
+  const end = audio.currentTime;
+  let newDur = null;
+  if (Number.isFinite(d) && d > 0 && Math.abs(d - t.duration) > 1) newDur = d;
+  else if (Number.isFinite(end) && end > 1 && t.duration - end > 2) newDur = end;
+  if (!newDur) return;
+  t.duration = newDur;
+  get(S_TRACKS, t.id).then((rec) => {
+    if (rec && rec.blob) {
+      rec.duration = newDur;
+      putRecord(rec);
+    }
+  }).catch(() => {});
+}
+
 audio.addEventListener('ended', () => {
-  if (powered) tuneTo(current + 1);
-});
-audio.addEventListener('error', () => {
-  if (tracks.length > 1) tuneTo(current + 1);
+  if (!powered) return;
+  const t = tracks[current];
+  const premature = Date.now() - playingSince < 2500;
+  correctDurationFromEnd(t);
+  if (premature) {
+    playCurrent();
+    return;
+  }
+  tuneTo(current + 1);
 });
 
-audio.addEventListener('durationchange', async () => {
-  const t = tracks[current];
-  if (!t || !audio.src) return;
-  const d = audio.duration;
-  if (!Number.isFinite(d) || d <= 0) return;
-  if (Math.abs(d - t.duration) < 1) return;
+audio.addEventListener('error', () => {
+  if (!powered || tracks.length < 2) return;
+  const now = Date.now();
+  if (now - lastErrTune < 10000) return;
+  lastErrTune = now;
+  tuneTo(current + 1);
+});
+
+async function persistDuration(t, d) {
+  t.duration = d;
+  paintStation();
   try {
     const rec = await get(S_TRACKS, t.id);
     if (rec && rec.blob) {
@@ -473,11 +511,32 @@ audio.addEventListener('durationchange', async () => {
       await putRecord(rec);
     }
   } catch (e) {}
-  t.duration = d;
-  paintStation();
-  if (!audio.paused) {
+}
+
+audio.addEventListener('durationchange', () => {
+  const t = tracks[current];
+  if (!t || !audio.src) return;
+  const d = audio.duration;
+  if (!Number.isFinite(d) || d <= 0 || Math.abs(d - t.duration) < 1) return;
+  persistDuration(t, d);
+  if (!audio.paused && audio.currentTime > d - 0.5) {
     try { audio.currentTime = seekPos(t); } catch (e) {}
   }
+});
+
+let durSyncTimer = null;
+
+audio.addEventListener('playing', () => {
+  playingSince = Date.now();
+  if (durSyncTimer) clearTimeout(durSyncTimer);
+  durSyncTimer = setTimeout(() => {
+    durSyncTimer = null;
+    const t = tracks[current];
+    if (!t || !powered || audio.paused) return;
+    const d = audio.duration;
+    if (!Number.isFinite(d) || d <= 0 || Math.abs(d - t.duration) <= 1) return;
+    persistDuration(t, d);
+  }, 1500);
 });
 
 if ('mediaSession' in navigator) {
