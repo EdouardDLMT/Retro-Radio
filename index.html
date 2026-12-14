@@ -1,91 +1,64 @@
 <!DOCTYPE html>
 <html lang="fr">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-    <meta name="apple-mobile-web-app-capable" content="yes">
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-    <meta name="theme-color" content="#0a0a0a">
-    <link rel="manifest" href="./manifest.json">
-    <link rel="apple-touch-icon" href="https://cdn-icons-png.flaticon.com/512/3659/3659784.png">
-    
-    <title>RetroRadio 85</title>
-    <script src="https://cdn.tailwindcss.com"></script>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=VT323&family=Share+Tech+Mono&display=swap" rel="stylesheet">
-    <style>
-      body {
-        background-color: #0a0a0a;
-        font-family: 'Share Tech Mono', monospace;
-        overscroll-behavior: none;
-        -webkit-tap-highlight-color: transparent;
-        /* Handle iOS Safe Areas */
-        padding-top: env(safe-area-inset-top);
-        padding-bottom: env(safe-area-inset-bottom);
-        padding-left: env(safe-area-inset-left);
-        padding-right: env(safe-area-inset-right);
-      }
-      /* Custom Scrollbar for the list */
-      ::-webkit-scrollbar {
-        width: 4px;
-      }
-      ::-webkit-scrollbar-track {
-        background: #1a1a1a; 
-      }
-      ::-webkit-scrollbar-thumb {
-        background: #444; 
-        border-radius: 4px;
-      }
-      
-      .digital-font {
-        font-family: 'VT323', monospace;
-      }
-      
-      /* CRT Scanline effect */
-      .scanlines {
-        background: linear-gradient(
-          to bottom,
-          rgba(255,255,255,0),
-          rgba(255,255,255,0) 50%,
-          rgba(0,0,0,0.2) 50%,
-          rgba(0,0,0,0.2)
-        );
-        background-size: 100% 4px;
-        pointer-events: none;
-      }
-
-      /* Prevent text selection on app-like UI */
-      .no-select {
-        user-select: none;
-        -webkit-user-select: none;
-      }
-    </style>
-  <script type="importmap">
-{
-  "imports": {
-    "react/": "https://aistudiocdn.com/react@^19.2.0/",
-    "react": "https://aistudiocdn.com/react@^19.2.0",
-    "lucide-react": "https://aistudiocdn.com/lucide-react@^0.554.0",
-    "react-dom/": "https://aistudiocdn.com/react-dom@^19.2.0/"
-  }
-}
-</script>
-<script>
-  if ('serviceWorker' in navigator) {
-    window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js')
-        .then(registration => {
-          console.log('SW registered: ', registration);
-        })
-        .catch(registrationError => {
-          console.log('SW registration failed: ', registrationError);
-        });
-    });
-  }
-</script>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="VICE FM">
+<meta name="theme-color" content="#16023a">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="styles.css">
+<title>VICE FM</title>
 </head>
-  <body>
-    <div id="root"></div>
-  </body>
+<body>
+<div class="sky"></div>
+<div class="sun"></div>
+<div class="scanlines"></div>
+<main id="app">
+
+  <section id="importView" class="view">
+    <h1 class="logo">VICE<span>FM</span></h1>
+    <p class="tag">RADIO · 100% OFFLINE · 1986</p>
+    <div id="emptyMsg" class="panel">
+      <p class="panel-text">Bienvenue sur VICE FM.<br>Importe tes MP3 depuis l'app Fichiers&nbsp;: ils seront copiés dans la mémoire de l'app, une seule fois, et resteront disponibles même sans réseau.</p>
+      <button id="importBtn" class="btn neon">IMPORTER DES PISTES</button>
+      <input id="fileInput" type="file" accept="audio/*,.mp3" multiple hidden>
+    </div>
+    <div id="importing" class="panel hidden">
+      <p class="panel-text" id="importStatus">Import en cours…</p>
+      <div class="bar"><div id="importBar"></div></div>
+    </div>
+    <p class="hint">Astuce&nbsp;: sur iPhone, «&nbsp;Importer&nbsp;» ouvre l'app Fichiers → Parcourir.</p>
+  </section>
+
+  <section id="playerView" class="view hidden">
+    <h1 class="logo small">VICE<span>FM</span></h1>
+    <div class="onair"><span class="dot"></span>ON AIR</div>
+    <div class="panel station">
+      <div class="freq" id="freq">88.8</div>
+      <div class="track" id="trackName">—</div>
+      <div class="eq" id="eq"><i></i><i></i><i></i><i></i><i></i></div>
+      <div class="time" id="time">00:00 / 00:00</div>
+      <div class="bar seek"><div id="seek"></div></div>
+    </div>
+    <div class="controls">
+      <button id="prevBtn" class="btn round" aria-label="Piste précédente">⏮</button>
+      <button id="playBtn" class="btn round big" aria-label="Lecture">▶</button>
+      <button id="nextBtn" class="btn round" aria-label="Piste suivante">⏭</button>
+    </div>
+    <div class="row">
+      <button id="addBtn" class="btn ghost">+ PISTES</button>
+      <button id="resetBtn" class="btn ghost">RESET</button>
+    </div>
+    <p class="hint" id="count"></p>
+    <input id="fileInput2" type="file" accept="audio/*,.mp3" multiple hidden>
+  </section>
+
+</main>
+<script src="app.js"></script>
+</body>
 </html>
