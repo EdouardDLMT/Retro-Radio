@@ -362,9 +362,11 @@ async function tuneTo(idx, origin) {
   }
 }
 function next() {
+  decodeRetries = 0;
   tuneTo(current + 1, 'bouton ⏭');
 }
 function prev() {
+  decodeRetries = 0;
   tuneTo(current - 1, 'bouton ⏮');
 }
 
@@ -374,6 +376,7 @@ function powerOn(origin) {
     return;
   }
   ensureCtx();
+  decodeRetries = 0;
   powered = true;
   updatePowerUI();
   logEvent('power', `ON — origine=${origin || '?'}`);
@@ -517,7 +520,10 @@ function gotoPreset(i) {
   const id = presets[i];
   if (!id) return;
   const idx = tracks.findIndex((t) => t.id === id);
-  if (idx >= 0) tuneTo(idx, `preset ${i + 1}`);
+  if (idx >= 0) {
+    decodeRetries = 0;
+    tuneTo(idx, `preset ${i + 1}`);
+  }
 }
 
 document.querySelectorAll('.preset').forEach((btn) => {
@@ -587,9 +593,38 @@ audio.addEventListener('ended', () => {
   tuneTo(current + 1, 'AUTO: fin de morceau');
 });
 
+let decodeRetries = 0;
+
+function recoverDecode(t) {
+  const url = urlMap.get(t.id);
+  if (!url) return false;
+  const base = Number.isFinite(audio.currentTime) && audio.currentTime > 0 ? audio.currentTime + 3 : seekPos(t);
+  const dur = Number.isFinite(t.duration) && t.duration > 1 ? t.duration : Infinity;
+  const skipTo = Math.min(base, dur - 1);
+  audio.src = url;
+  audio.load();
+  audio.addEventListener('loadedmetadata', () => {
+    try { audio.currentTime = skipTo; } catch (e) {}
+    if (powered) audio.play().catch(() => {});
+  }, { once: true });
+  return true;
+}
+
 audio.addEventListener('error', () => {
   const err = audio.error;
-  logNotable('ERREUR-AUDIO', `code=${err ? err.code : '?'} msg=${err ? err.message : '?'} | ${fmtStation(tracks[current])} | src=${audio.src ? audio.src.slice(0, 48) : '(aucune)'}`);
+  const t = tracks[current];
+  logNotable('ERREUR-AUDIO', `code=${err ? err.code : '?'} msg=${err ? err.message : '?'} | ${fmtStation(t)} | currentTime=${Number.isFinite(audio.currentTime) ? audio.currentTime.toFixed(1) : '?'} | src=${audio.src ? audio.src.slice(0, 48) : '(aucune)'}`);
+  if (err && err.code === 3 && t) {
+    t.decodeErrors = (t.decodeErrors || 0) + 1;
+    if (decodeRetries < 3) {
+      decodeRetries += 1;
+      logNotable('RÉCUPÉRATION', `frame MP3 corrompue → saut de +3s sur la MÊME station (tentative ${decodeRetries}/3)`);
+      if (recoverDecode(t)) return;
+      logEvent('error', 'récupération impossible (URL absente) → zapping');
+    } else {
+      logNotable('DÉCODE', `3 récupérations déjà tentées sur cette passe → on quitte ${fmtStation(t)}`);
+    }
+  }
   if (!powered || tracks.length < 2) {
     logEvent('error', 'pas de zapping (radio éteinte ou une seule piste)');
     return;
@@ -671,7 +706,7 @@ function renderStationList() {
     f.textContent = Number.isFinite(t.freq) ? t.freq.toFixed(1) : '--.-';
     const n = document.createElement('span');
     n.className = 'st-name';
-    n.textContent = t.name;
+    n.textContent = (t.decodeErrors ? `⚠ (${t.decodeErrors}) ` : '') + t.name;
     const del = document.createElement('button');
     del.className = 'st-del';
     del.setAttribute('aria-label', `Supprimer ${t.name}`);
