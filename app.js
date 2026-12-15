@@ -20,6 +20,9 @@ let presets = [null, null, null, null, null, null];
 
 const audio = new Audio();
 audio.preload = 'auto';
+// Comme une vraie radio : une station diffuse son morceau en boucle,
+// on ne change de station que sur action de l'utilisateur.
+audio.loop = true;
 
 const $ = (id) => document.getElementById(id);
 
@@ -326,8 +329,7 @@ function seekPos(t) {
   const d = Number.isFinite(t.duration) && t.duration > 1 ? t.duration : 0;
   if (!d) return 0;
   const p = radioPos(t);
-  // Trop près de la fin : on repart au début plutôt que de finir en < 3 s
-  // (sinon le morceau serait classé « fin prématurée » et rebouclerait).
+  // Trop près de la fin : on repart au début plutôt que de finir en < 3 s.
   return p > d - 3 ? 0 : p;
 }
 
@@ -768,43 +770,28 @@ document.addEventListener('visibilitychange', () => {
   logEvent('visibility', `${document.hidden ? 'page cachée' : 'page au premier plan'} | paused=${audio.paused} | currentTime=${fmtTime()} | ${fmtStation(tracks[current])}`);
 });
 
-let playingSince = 0;
 let lastErrTune = 0;
 
 async function persistTrack(t) {
   try { await putTrackMeta(t); } catch (e) {}
 }
 
-function correctDurationFromEnd(t) {
-  if (!t) return;
-  const d = audio.duration;
-  const end = audio.currentTime;
-  let newDur = null;
-  if (Number.isFinite(d) && d > 0 && Math.abs(d - t.duration) > 1) newDur = d;
-  else if (Number.isFinite(end) && end > 1 && t.duration - end > 2) newDur = end;
-  if (!newDur) return;
-  t.duration = newDur;
-  persistTrack(t);
-}
-
+// Filet de sécurité : avec audio.loop, 'ended' ne devrait pas se produire.
+// Si un navigateur l'émet malgré tout, on reboucle sur la même station.
 audio.addEventListener('ended', () => {
   const t = tracks[current];
-  const elapsed = Date.now() - playingSince;
-  const premature = elapsed < 2500;
   if (!powered) {
     logEvent('ended', `ignoré (radio éteinte) | ${fmtStation(t)}`);
     return;
   }
-  const durBefore = t ? t.duration : null;
-  correctDurationFromEnd(t);
-  logEvent('ended', `${fmtStation(t)} | durée ${durBefore} → ${t ? t.duration : '?'} | écoulé=${elapsed}ms | ${premature ? 'FIN PRÉMATURÉE' : 'fin normale'}`);
-  if (premature && durBefore !== (t && t.duration)) {
-    // Durée fausse corrigée : on re-cale la MÊME station une seule fois.
-    logNotable('FIN-PRÉMATURÉE', `${fmtStation(t)} — durée corrigée, re-seek`);
-    playCurrent();
-    return;
-  }
-  tuneTo(() => current + 1, 'AUTO: fin de morceau');
+  logEvent('ended', `${fmtStation(t)} → reboucle sur la même station`);
+  try { audio.currentTime = 0; } catch (e) {}
+  audio.play().catch((e) => {
+    if (e && e.name === 'NotAllowedError') {
+      powered = false;
+      updatePowerUI();
+    }
+  });
 });
 
 let decodeRetries = 0;
@@ -876,7 +863,6 @@ let durSyncTimer = null;
 let retryResetTimer = null;
 
 audio.addEventListener('playing', () => {
-  playingSince = Date.now();
   updatePowerUI();
   if (durSyncTimer) clearTimeout(durSyncTimer);
   durSyncTimer = setTimeout(() => {
