@@ -4,28 +4,35 @@ PWA radio offline, rétro 80's (ambiance Vice City). Tes MP3 importés une seule
 
 ## Le modèle autoradio
 
-- **Chaque MP3 = une station** : fréquence fixe attribuée à l'import sur la bande FM.
-- **Horloge radio persistante** (epoch en base) : la position dans un morceau est `(maintenant − epoch) % durée`. Rien n'est jamais affiché — pas de temps écoulé, pas de barre de progression. À la place : l'**heure réelle**, comme sur un poste.
-- **Cadran de fréquence** avec aiguille : ⏮/⏭ balayent les stations, avec **souffle de statique** (WebAudio) pendant le tuning.
-- **Bandeau RDS défilant** (station + morceau en cours) et **indicateur de signal** — pure ambiance.
-- **Bouton power ⏻** (SVG) uniquement : pas de pause. Éteinte, la radio « continue d'émettre » : en la rallumant, tu reprends au temps de l'antenne.
-- **Presets 1–6** façon autoradio : appui long = mémoriser la station, appui court = y retourner.
+- **Chaque MP3 = une station** : fréquence fixe attribuée à l'import sur la bande FM (206 stations maximum, pas de 0.1).
+- **Horloge radio persistante** (epoch en base) : la position dans un morceau est `(maintenant − epoch + phase) % durée`. Rien n'est affiché — pas de temps écoulé, pas de barre de progression. À la place : l'**heure réelle**, comme sur un poste.
+- **Cadran de fréquence** avec aiguille (recalée au redimensionnement) : ⏮/⏭ balayent les stations, avec **souffle de statique** (WebAudio) pendant le tuning. Les appuis rapides sont mis en file d'attente.
+- **Bandeau RDS défilant** et **indicateur de signal** — pure ambiance.
+- **Bouton power ⏻** uniquement : pas de pause. Un seul appui suffit toujours, y compris après une interruption iOS (appel, Siri…).
+- **Presets 1–6** : appui long (ou Maj+clic au clavier) = mémoriser, appui court = y retourner.
 - **Volume** en bas du poste, mémorisé.
-- **Réglages cachés** : appui long sur le logo → + STATIONS / RESET.
-- Les durées servent seulement à l'enchaînement automatique en fin de morceau ; elles sont corrigées à la volée via `durationchange` (contournement des durées VBR erronées de Safari).
+- **Réglages cachés** : appui long sur le logo (ou Entrée quand il a le focus) → + STATIONS / PISTES / RESET.
+- **PISTES** : liste des stations, suppression unitaire, compteur ⚠ des erreurs de décodage (persistant).
+- **MP3 corrompus** : jusqu'à 3 sauts de +3 s sur la même station, puis passage à la suivante. Erreurs en cascade → la radio s'éteint proprement.
 
 ## Offline / iOS
 
-- Import unique → blobs MP3 dans IndexedDB, `navigator.storage.persist()`.
-- Service worker pour l'app shell, zéro ressource externe (icônes locales, pas de CDN ni police distante).
+- Import unique → MP3 dans IndexedDB (store `blobs`), métadonnées séparées (store `tracks`) : le démarrage ne charge plus les fichiers audio. Migration automatique depuis l'ancienne base (v1 → v2).
+- Import robuste : délai max de lecture des métadonnées, arrêt propre et message si le stockage est plein.
+- `navigator.storage.persist()`.
+- Service worker **réseau d'abord** : la dernière version est récupérée dès qu'il y a du réseau, le cache sert hors ligne.
 - iOS 18 / iPhone XS : standalone, safe areas, Media Session (⏮ ⏸ ⏭ écran verrouillé, mappés sur tuning/power).
 
 ## Installation sur iPhone XS (iOS 18)
 
-1. Ouvre https://edouarddlmt.github.io/Retro-Radio/ dans Safari.
+1. Ouvre https://<scrubbed-url-domain>/Retro-Radio/ dans Safari.
 2. Safari → Partager → **Sur l'écran d'accueil**.
 3. Ouvre VICE FM depuis l'icône, importe tes MP3, appuie sur ⏻ (le geste est requis par iOS).
 4. Mode avion : l'application et la musique continuent de fonctionner.
+
+## Debug
+
+Mettre `DEBUG = true` en haut de `app.js` pour activer les logs console et le journal affiché dans les réglages.
 
 ## Fichiers
 
@@ -33,7 +40,7 @@ PWA radio offline, rétro 80's (ambiance Vice City). Tes MP3 importés une seule
 | --- | --- |
 | `index.html` | Structure : façade autoradio (cadran, RDS, presets) + vue import |
 | `styles.css` | Look néon sunset 80's |
-| `app.js` | Base IndexedDB, moteur radio (horloge persistante, tuning, statique), presets |
-| `sw.js` | Cache offline de l'app shell |
+| `app.js` | Base IndexedDB, moteur radio (horloge persistante, tuning, statique), presets, import |
+| `sw.js` | Cache offline de l'app shell (réseau d'abord) |
 | `manifest.webmanifest` | Manifeste PWA |
 | `*.png` | Icônes locales |
