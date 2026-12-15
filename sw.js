@@ -1,4 +1,5 @@
-const CACHE = 'vice-fm-v12';
+// Incrémenter à chaque release pour purger l'ancien cache.
+const CACHE = 'vice-fm-v13';
 const ASSETS = [
   './',
   './index.html',
@@ -9,6 +10,13 @@ const ASSETS = [
   './icon-512.png',
   './apple-touch-icon.png',
 ];
+// Code et HTML : réseau d'abord (mise à jour immédiate en ligne), cache en secours hors ligne.
+const NETWORK_FIRST_FILES = ['', 'index.html', 'app.js', 'styles.css', 'manifest.webmanifest'];
+
+function isNetworkFirst(url) {
+  const last = url.pathname.split('/').pop();
+  return NETWORK_FIRST_FILES.includes(last);
+}
 
 self.addEventListener('install', (e) => {
   e.waitUntil(
@@ -25,19 +33,32 @@ self.addEventListener('activate', (e) => {
   );
 });
 
+function putInCache(req, res) {
+  if (res && res.ok && new URL(req.url).origin === self.location.origin) {
+    const copy = res.clone();
+    caches.open(CACHE).then((c) => c.put(req, copy));
+  }
+  return res;
+}
+
 self.addEventListener('fetch', (e) => {
-  if (e.request.method !== 'GET') return;
+  const req = e.request;
+  if (req.method !== 'GET') return;
+  const url = new URL(req.url);
+  if (url.origin !== self.location.origin) return;
+
+  if (req.mode === 'navigate' || isNetworkFirst(url)) {
+    e.respondWith(
+      fetch(req)
+        .then((res) => putInCache(req, res))
+        .catch(() =>
+          caches.match(req, { ignoreSearch: true }).then((hit) => hit || caches.match('./index.html'))
+        )
+    );
+    return;
+  }
+
   e.respondWith(
-    caches.match(e.request, { ignoreSearch: true }).then(
-      (hit) =>
-        hit ||
-        fetch(e.request).then((res) => {
-          if (res.ok && new URL(e.request.url).origin === self.location.origin) {
-            const copy = res.clone();
-            caches.open(CACHE).then((c) => c.put(e.request, copy));
-          }
-          return res;
-        })
-    )
+    caches.match(req, { ignoreSearch: true }).then((hit) => hit || fetch(req).then((res) => putInCache(req, res)))
   );
 });

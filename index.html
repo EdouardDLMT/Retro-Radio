@@ -2,7 +2,7 @@
 <html lang="fr">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -25,10 +25,10 @@
     <p class="tag">RADIO · 100% OFFLINE · 1986</p>
     <div id="emptyMsg" class="panel">
       <p class="panel-text">Bienvenue sur VICE FM.<br>Importe tes MP3 depuis l'app Fichiers&nbsp;: chaque morceau devient une station de ta bande FM, une seule fois, et reste disponible même sans réseau.</p>
-      <button id="importBtn" class="btn neon">IMPORTER DES STATIONS</button>
+      <button id="importBtn" type="button" class="btn neon">IMPORTER DES STATIONS</button>
       <input id="fileInput" type="file" accept="audio/*,.mp3" multiple hidden>
     </div>
-    <div id="importing" class="panel hidden">
+    <div id="importing" class="panel hidden" aria-live="polite">
       <p class="panel-text" id="importStatus">Import en cours…</p>
       <div class="bar"><div id="importBar"></div></div>
     </div>
@@ -36,42 +36,43 @@
   </section>
 
   <section id="playerView" class="view hidden">
-    <h1 class="logo small" id="logoBtn">VICE<span>FM</span></h1>
+    <h1 class="logo small" id="logoBtn" tabindex="0" role="button" aria-expanded="false" aria-controls="service" aria-label="VICE FM — appui long ou Entrée pour les réglages">VICE<span>FM</span></h1>
     <div class="onair" id="onair"><span class="dot"></span>ON AIR</div>
     <div class="panel station">
       <div class="clock" id="clock">--:--</div>
       <div class="dial"><div class="needle" id="needle"></div></div>
       <div class="freqline">
-        <span class="freq" id="freq">--.-</span><span class="band">FM</span>
+        <span class="freq" id="freq" aria-live="polite">--.-</span><span class="band">FM</span>
       </div>
-      <div class="sig" id="signal"><i></i><i></i><i></i><i></i><i></i></div>
-      <div class="rds"><div class="rds-text" id="rds">VICE FM</div></div>
-      <div class="vol"><span>VOL</span><input id="vol" type="range" min="0" max="100" value="90"></div>
+      <div class="sig" id="signal" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+      <div class="rds" aria-hidden="true"><div class="rds-text" id="rds">VICE FM</div></div>
+      <div class="vol"><span>VOL</span><input id="vol" type="range" min="0" max="100" value="90" aria-label="Volume"></div>
     </div>
-    <div class="presets" id="presets">
-      <button class="preset" data-i="0">1</button>
-      <button class="preset" data-i="1">2</button>
-      <button class="preset" data-i="2">3</button>
-      <button class="preset" data-i="3">4</button>
-      <button class="preset" data-i="4">5</button>
-      <button class="preset" data-i="5">6</button>
+    <div class="presets" id="presets" role="group" aria-label="Mémoires de stations">
+      <button type="button" class="preset" data-i="0">1</button>
+      <button type="button" class="preset" data-i="1">2</button>
+      <button type="button" class="preset" data-i="2">3</button>
+      <button type="button" class="preset" data-i="3">4</button>
+      <button type="button" class="preset" data-i="4">5</button>
+      <button type="button" class="preset" data-i="5">6</button>
     </div>
     <div class="controls">
-      <button id="prevBtn" class="btn round" aria-label="Station précédente">⏮</button>
-      <button id="powerBtn" class="btn round big" aria-label="Marche / Arrêt">
+      <button id="prevBtn" type="button" class="btn round" aria-label="Station précédente">⏮</button>
+      <button id="powerBtn" type="button" class="btn round big" aria-label="Marche / Arrêt" aria-pressed="false">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
           <path d="M12 3v8"/>
           <path d="M7.6 6.2a7 7 0 1 0 8.8 0"/>
         </svg>
       </button>
-      <button id="nextBtn" class="btn round" aria-label="Station suivante">⏭</button>
+      <button id="nextBtn" type="button" class="btn round" aria-label="Station suivante">⏭</button>
     </div>
     <p class="hint">Appui long sur le logo = réglages · appui long sur 1–6 = mémoriser la station</p>
     <div id="service" class="hidden">
+      <p class="hint" id="count" aria-live="polite"></p>
       <div class="row">
-        <button id="addBtn" class="btn ghost">+ STATIONS</button>
-        <button id="listBtn" class="btn ghost">PISTES</button>
-        <button id="resetBtn" class="btn ghost">RESET</button>
+        <button id="addBtn" type="button" class="btn ghost">+ STATIONS</button>
+        <button id="listBtn" type="button" class="btn ghost" aria-expanded="false" aria-controls="stationList">PISTES</button>
+        <button id="resetBtn" type="button" class="btn ghost">RESET</button>
       </div>
       <div id="stationList" class="hidden"></div>
       <div id="debugLog"></div>
